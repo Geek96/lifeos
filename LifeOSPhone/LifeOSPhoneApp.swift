@@ -18,6 +18,7 @@ struct LifeOSPhoneApp: App {
                 .environment(workout)
                 .task {
                     model.boot()
+                    focus.attach { model.saveRest($0) }
                     PhoneUsage.observeLock()
                     model.phoneUsed()
                 }
@@ -35,6 +36,7 @@ struct LifeOSPhoneApp: App {
                         model.reload()
                         podcast.reload()
                         focus.didReturn()
+                        focus.flushRests()
                         model.phoneUsed()
                     } else if new == .background {
                         // 进后台、被杀之前记下播到哪里

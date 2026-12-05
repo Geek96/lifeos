@@ -1,6 +1,6 @@
 import Foundation
 
-// 手机版写进 vault 的三类记录：专注（`健康/专注/YYYY-MM-DD.md`，手机独有）、
+// 手机版写进 vault 的三类记录：专注和休息（`健康/专注/YYYY-MM-DD.md`，手机独有；休息行的“做什么”以 `〔休息〕` 开头）、
 // 一次训练（`健康/训练记录/` 里新建一个文件）、睡眠（`健康/睡眠/YYYY-MM.md`，只补没记过的那天，不替换）。
 // 电脑版和 agent 对专注文件只读；训练记录文件建好以后手机不再改它。
 
@@ -49,14 +49,20 @@ public enum SafeFileWrite {
 
 // MARK: - 专注
 
-/// 一段专注：`健康/专注/YYYY-MM-DD.md` 表里的一行
+/// 一段专注或休息：`健康/专注/YYYY-MM-DD.md` 表里的一行
 public struct FocusSession: Equatable, Sendable, Identifiable {
-    public var id: String { "\(DateText.format(start, withTime: true))-\(label)" }
+    /// 专注还是休息（专注升级第二期，RULES 第 16 版）。休息行的“做什么”一格以 `〔休息〕` 开头，后面是休息做了什么（可以没有）
+    public enum Kind: String, Sendable, Codable {
+        case focus, rest
+    }
+
+    public var id: String { "\(kind == .rest ? "rest-" : "")\(DateText.format(start, withTime: true))-\(label)" }
+    public var kind: Kind
     public var start: Date
     public var end: Date
     /// 实际专注的分钟（不含中途离开的时间）
     public var minutes: Double
-    /// 做什么（事项标题或自己写的）
+    /// 做什么（事项标题或自己写的）；休息是休息做了什么（讲书、走一走……，可以空着），不带 `〔休息〕`
     public var label: String
     /// 中途切到别的 App 几次、一共多久（锁屏不算离开）
     public var leaves: Int
@@ -66,7 +72,8 @@ public struct FocusSession: Equatable, Sendable, Identifiable {
     public var link: FocusLink?
 
     public init(start: Date, end: Date, minutes: Double, label: String, leaves: Int = 0, leaveMinutes: Double = 0, note: String = "",
-                link: FocusLink? = nil) {
+                link: FocusLink? = nil, kind: Kind = .focus) {
+        self.kind = kind
         self.start = start
         self.end = end
         self.minutes = minutes
@@ -75,6 +82,13 @@ public struct FocusSession: Equatable, Sendable, Identifiable {
         self.leaveMinutes = leaveMinutes
         self.note = note
         self.link = link
+    }
+
+    public var isRest: Bool { kind == .rest }
+
+    /// 一段休息（不记离开、不联动）
+    public static func rest(start: Date, end: Date, label: String, note: String = "") -> FocusSession {
+        FocusSession(start: start, end: end, minutes: max(end.timeIntervalSince(start), 0) / 60, label: label, note: note, kind: .rest)
     }
 }
 
@@ -88,9 +102,21 @@ public struct FocusStore: Sendable {
     }
 
     static let header = "| 开始 | 结束 | 分钟 | 做什么 | 离开 | 备注 |\n|---|---|---|---|---|---|"
+    /// 休息行“做什么”一格开头的标记
+    public static let restMarker = "〔休息〕"
 
-    /// 所有记录，旧的在前
+    /// 所有**专注**记录，旧的在前。休息行不在里面：电脑版、积分、“最近用过”算专注时长都用这个，不会把休息算进去
     public func load(calendar: Calendar = .current) -> [FocusSession] {
+        loadAll(calendar: calendar).filter { $0.kind == .focus }
+    }
+
+    /// 所有休息记录，旧的在前
+    public func loadRests(calendar: Calendar = .current) -> [FocusSession] {
+        loadAll(calendar: calendar).filter { $0.kind == .rest }
+    }
+
+    /// 专注和休息都有，旧的在前
+    public func loadAll(calendar: Calendar = .current) -> [FocusSession] {
         HealthStore.markdownFiles(in: dir).flatMap { url -> [FocusSession] in
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
             return Self.parse(text, calendar: calendar)
@@ -112,8 +138,13 @@ public struct FocusStore: Sendable {
             let minutes = HealthStore.number(cell(idx("分钟"))) ?? end.timeIntervalSince(start) / 60
             let leave = cell(idx("离开"))
             let nums = leave.components(separatedBy: CharacterSet(charactersIn: "0123456789.").inverted).compactMap(Double.init)
+            var label = cell(idx("做什么"))
+            if label.hasPrefix(restMarker) {
+                label = String(label.dropFirst(restMarker.count)).trimmingCharacters(in: .whitespaces)
+                return FocusSession(start: start, end: end, minutes: minutes, label: label, note: cell(idx("备注")), kind: .rest)
+            }
             let (note, link) = FocusLink.split(note: cell(idx("备注")))
-            return FocusSession(start: start, end: end, minutes: minutes, label: cell(idx("做什么")),
+            return FocusSession(start: start, end: end, minutes: minutes, label: label,
                                 leaves: nums.first.map { Int($0) } ?? 0, leaveMinutes: nums.count > 1 ? nums[1] : 0,
                                 note: note, link: link)
         }
@@ -128,7 +159,15 @@ public struct FocusStore: Sendable {
         func clean(_ t: String) -> String {
             t.replacingOccurrences(of: "|", with: "／").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         }
-        return "| \(f.string(from: s.start)) | \(f.string(from: s.end)) | \(Int(s.minutes.rounded())) | \(clean(s.label)) | \(leave) | \(clean(FocusLink.join(note: clean(s.note), link: s.link))) |"
+        if s.kind == .rest {
+            // 休息：做什么 = 〔休息〕+ 休息做了什么；不记离开、不带联动标记
+            let what = FocusLink.sanitize(s.label)
+            return "| \(f.string(from: s.start)) | \(f.string(from: s.end)) | \(Int(s.minutes.rounded())) | \(restMarker)\(what) |  | \(clean(s.note)) |"
+        }
+        // 专注的“做什么”不能被读成休息：开头的 〔 换掉
+        var what = clean(s.label)
+        if what.hasPrefix(restMarker) { what = "[" + what.dropFirst() }
+        return "| \(f.string(from: s.start)) | \(f.string(from: s.end)) | \(Int(s.minutes.rounded())) | \(what) | \(leave) | \(clean(FocusLink.join(note: clean(s.note), link: s.link))) |"
     }
 
     /// 在开始那天的文件末尾追加一行；没有文件就新建
@@ -149,14 +188,19 @@ public struct FocusStore: Sendable {
 }
 
 public enum FocusSummary {
-    /// 某天一共专注了多少分钟
+    /// 某天一共专注了多少分钟（传进来的有休息行也不算）
     public static func minutes(on day: Date, in sessions: [FocusSession], calendar: Calendar) -> Double {
-        sessions.filter { calendar.isDate($0.start, inSameDayAs: day) }.reduce(0) { $0 + $1.minutes }
+        sessions.filter { $0.kind == .focus && calendar.isDate($0.start, inSameDayAs: day) }.reduce(0) { $0 + $1.minutes }
     }
 
-    /// 某天按“做什么”分组的分钟，多的在前
+    /// 某天一共休息了多少分钟
+    public static func restMinutes(on day: Date, in sessions: [FocusSession], calendar: Calendar) -> Double {
+        sessions.filter { $0.kind == .rest && calendar.isDate($0.start, inSameDayAs: day) }.reduce(0) { $0 + $1.minutes }
+    }
+
+    /// 某天按“做什么”分组的专注分钟，多的在前（休息行不算）
     public static func byLabel(on day: Date, in sessions: [FocusSession], calendar: Calendar) -> [(label: String, minutes: Double)] {
-        let today = sessions.filter { calendar.isDate($0.start, inSameDayAs: day) }
+        let today = sessions.filter { $0.kind == .focus && calendar.isDate($0.start, inSameDayAs: day) }
         return Dictionary(grouping: today) { $0.label.isEmpty ? "没写" : $0.label }
             .map { ($0.key, $0.value.reduce(0) { $0 + $1.minutes }) }
             .sorted { $0.1 > $1.1 }

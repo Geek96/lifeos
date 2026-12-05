@@ -1860,6 +1860,49 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
         #expect(all[2].link == nil && all[2].note == "写完了")
     }
 
+    @Test func restRowsAreMarkedAndKeptOutOfFocusTotals() throws {
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("lifeos-test-\(UUID().uuidString)")
+        let store = FocusStore(vault: vault)
+        // 先休息（不用先专注），再专注，再休息（没选做什么）
+        try store.append(.rest(start: d("2026-12-05 19:00"), end: d("2026-12-05 19:15"), label: "讲书"), calendar: cal)
+        try store.append(FocusSession(start: d("2026-12-05 19:20"), end: d("2026-12-05 20:05"), minutes: 45, label: "线代"), calendar: cal)
+        try store.append(.rest(start: d("2026-12-05 20:05"), end: d("2026-12-05 20:15"), label: ""), calendar: cal)
+        // 专注的“做什么”恰好以标记开头，也不能被读成休息
+        try store.append(FocusSession(start: d("2026-12-05 21:00"), end: d("2026-12-05 21:25"), minutes: 25, label: "〔休息〕不是休息"), calendar: cal)
+        let url = store.url(d("2026-12-05"), calendar: cal)
+        var text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.contains("| 19:00 | 19:15 | 15 | 〔休息〕讲书 |  |  |"))
+        #expect(text.contains("| 20:05 | 20:15 | 10 | 〔休息〕 |  |  |"))
+        #expect(text.contains("| [休息〕不是休息 |"))
+        // 一张表、一个表头
+        #expect(text.components(separatedBy: "| 开始 |").count == 2)
+        // 旧行照常读
+        text += "| 22:00 | 22:30 | 30 | 旧的一行 |  | 写完了 |\n"
+        try text.write(to: url, atomically: true, encoding: .utf8)
+
+        let focus = store.load(calendar: cal)
+        #expect(focus.map(\.label) == ["线代", "[休息〕不是休息", "旧的一行"])
+        #expect(focus.allSatisfy { $0.kind == .focus })
+        let rests = store.loadRests(calendar: cal)
+        #expect(rests.map(\.label) == ["讲书", ""])
+        #expect(rests.map(\.minutes) == [15, 10])
+        #expect(rests.allSatisfy { $0.isRest && $0.link == nil })
+        let all = store.loadAll(calendar: cal)
+        #expect(all.count == 5)
+        // 电脑版和积分用的统计：休息不算专注
+        #expect(FocusSummary.minutes(on: d("2026-12-05"), in: all, calendar: cal) == 100)
+        #expect(FocusSummary.minutes(on: d("2026-12-05"), in: focus, calendar: cal) == 100)
+        #expect(FocusSummary.restMinutes(on: d("2026-12-05"), in: all, calendar: cal) == 25)
+        #expect(!FocusSummary.byLabel(on: d("2026-12-05"), in: all, calendar: cal).contains { $0.label == "讲书" })
+        // 收藏积分：只按专注算（100 分钟 → 满 1 小时）
+        let a = CardPoints.awards(health: .empty, focus: focus, vision: .empty, trips: [], since: d("2026-12-01"),
+                                  now: d("2026-12-06 12:00"), calendar: cal)
+        #expect(a.filter { $0.key.hasPrefix("focus:2026-12-05") }.count == 1)
+        // 休息行 id 和同一时刻同名的专注不撞
+        #expect(FocusSession.rest(start: d("2026-12-05 19:00"), end: d("2026-12-05 19:05"), label: "x").id
+                != FocusSession(start: d("2026-12-05 19:00"), end: d("2026-12-05 19:05"), minutes: 5, label: "x").id)
+    }
+
     @Test func openStepsSkipClosedAndDone() {
         let text = """
         ---

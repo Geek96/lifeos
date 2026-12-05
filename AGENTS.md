@@ -27,7 +27,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   电脑版检查器“这一次”：只改这一次…（`OccurrenceEditorSheet`）/ 取消这一次 / 恢复成原样，经 `VaultStore.setException` 写回；
   拖动已调整过的那一次只改它自己，拖动其他的仍是整个系列。界面用 `Occurrence.adjustedSystemImage` 图标 + 文字标出（不只靠颜色）。
   手机版只显示。注意：改系列的 start（编辑或拖动整个系列）不会跟着改 `exceptions` 的 date，挪了日期后旧例外可能对不上。
-- `templates/vault/` 是新 vault 的模板（RULES.md 第 15 版、入口文件、收件箱、lifeos.json 示例）。
+- `templates/vault/` 是新 vault 的模板（RULES.md 第 16 版、入口文件、收件箱、lifeos.json 示例）。
 
 ## 插件
 
@@ -120,7 +120,13 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
     手机开始写 `远景/项目/*.md` 后，电脑刚改过、还没同步时可能出 Syncthing 冲突副本（`.sync-conflict-*`，会被当成同名项目），由 agent 合并。
     切到别的 App 超过 15 秒记一次离开，
     锁屏不算（`LifeOSCore/FocusAway.swift`：锁屏 / 解锁通知 + 活着时每秒看 `isProtectedDataAvailable`，锁着的时间扣掉；后台期间 App 被挂起过就不记这次离开；
-    `AudioCue` 在音频被打断、设备变了、音频服务重置后重新放静音；调试记录 `FocusLog` 存 UserDefaults，专注页最下面“离开判定记录”能看）；到点语音 + 本地通知（后备）；结束写一句、可接着休息。电脑版今天卡片显示专注了多久（`AppModel.focus`）。
+    `AudioCue` 在音频被打断、设备变了、音频服务重置后重新放静音；调试记录 `FocusLog` 存 UserDefaults，专注页最下面“离开判定记录”能看）；到点语音 + 本地通知（后备）；结束写一句、可“记下，休息”。电脑版今天卡片显示专注了多久（`AppModel.focus`）。
+    **休息**（2026-12-05 专注升级第二期）：专注页顶部分段 专注 / 休息（`FocusModel.mode`），休息不用先专注；时长 5/10/15/30 + 拨盘（`MinuteDial(range: FocusModel.restDialRange)`，5–60、一圈 60），
+    做什么可不选（`RestActivityPicker`：讲书 / 音乐课 / 开发 / 走一走 / 其他自己写，休息中也能改）；专注结束页的“记下，休息”走同一个 `FocusModel.startRest`（第一期的“结束后休息”Stepper 已去掉）。
+    休息时切出去、锁屏都不记离开；到点说“休息结束。接着专注「…」吗？”+ 后备通知，专注页顶部出 `FocusAskNext`，“接着专注”用上次的做什么 / 联动 / 时长直接开始（App 被杀超过 30 分钟才回来就不问）。
+    休息记在同一个 `健康/专注/当天.md` 表里：“做什么”格以 `〔休息〕` 开头（`FocusStore.restMarker`，`FocusSession.kind == .rest`；不到 1 分钟不记；专注的做什么以标记开头时写成 `[`），RULES 第 16 版。
+    `FocusStore.load` **只返回专注**（电脑版、积分、“最近用过”都用它，不会算进休息），`loadRests` / `loadAll` 拿休息；`FocusSummary.minutes` / `byLabel` 也跳过休息，`restMinutes` 算休息。
+    休息结束后先放进 `FocusModel.unsavedRests`（存档里），经 `attach`（启动时接上 `PhoneModel.saveRest`）写文件，写不上回到前台再试。专注页“今天”列出休息行、表头写“休息 N 分钟”；电脑版暂不显示休息（第三期做统计）。
   - 训练：今天页“今天练什么”（`PhoneWorkoutView.swift` 的 `PhoneTrainingSection`，按 `训练计划.md` 今天那行 + `动作/` 的目标和 `Exercise.suggestedWeight`）→ 全屏训练页；
     `WorkoutModel.swift`：做完一组 → 组间休息（`Exercise.defaultRest`，±15 秒记在 UserDefaults `workoutRestSeconds`，没做满 +30 秒），
     剩 10 秒和到点用语音说下一组；练完 `HealthStore.writeSession` 新建 `训练记录/YYYY-MM-DD 标题.md`（`source: phone`，不覆盖，重名加 ` 2`）。
@@ -150,7 +156,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
 - 调试：启动参数 `-debugVaultPath <路径>` 跳过文件选择（只在 Debug），`-debugTab 0|1|2|3` 直接打开某一页，
   `-debugPodcastPath <路径>` 跳过音频文件夹选择，`-debugPodcastShow <节目>` 打开某个节目，再加 `-debugPodcastPlay 1` 放第一集并打开播放器（再加 `-debugPodcastNotes 1` 接着打开讲稿），
   `-debugTab 4` 是专注，`-debugFocus run|done|sheet` 开始一段专注（`done` 接着打开“专注结束”；`sheet` 不开始、直接打开“专注结束”，不弹通知授权；有期末总进度时联动第一块），
-  `-debugFocusPicker 1` 打开“做什么”选择器，`-debugFocusQuery <文字>` 选择器里先搜这个，`-debugWorkout 1|rest` 开始一次训练（`rest` 再做完一组进入休息），
+  `-debugFocus restSetup|rest|next` 打开休息设置 / 开始一段 10 分钟休息（讲书）/ 直接显示“接着专注吗”，`-debugFocusPicker 1` 打开“做什么”选择器，`-debugFocusQuery <文字>` 选择器里先搜这个，`-debugWorkout 1|rest` 开始一次训练（`rest` 再做完一组进入休息），
   `-debugNutritionPage 1|2` 打开营养页的 食谱 / 购物清单，`-debugRecipe <名字>` 打开某个食谱，
   `-debugToggleShopping <那一项的文字>` 启动时勾 / 取消一次（只对 `-debugVaultPath` 指的副本，测勾选写回用）。
   模拟器读 `~/Desktop` 会卡在系统授权上，先把 vault 复制到别处再指过去。

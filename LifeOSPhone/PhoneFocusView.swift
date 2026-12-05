@@ -2,8 +2,8 @@ import SwiftUI
 import Charts
 import LifeOSCore
 
-/// 专注：没开始时选做什么、多久；进行中是倒计时圆环；下面是今天专注了多久、每一段、最近 7 天。
-/// 记录在 `健康/专注/当天.md`（只有手机写），电脑上能看到。
+/// 专注：没开始时选专注还是休息、做什么、多久；进行中是倒计时圆环；下面是今天专注了多久、每一段（休息也列出来）、最近 7 天。
+/// 记录在 `健康/专注/当天.md`（只有手机写，休息是 `〔休息〕` 行），电脑上能看到。
 struct PhoneFocusView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(FocusModel.self) private var focus
@@ -13,9 +13,18 @@ struct PhoneFocusView: View {
         NavigationStack {
             List {
                 switch focus.phase {
-                case .idle: FocusSetup()
+                case .idle:
+                    if focus.askNext { FocusAskNext() }
+                    Section {
+                        Picker("专注还是休息", selection: $focus.mode) {
+                            ForEach(FocusModel.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                    }
+                    if focus.mode == .focus { FocusSetup() } else { RestSetup() }
                 case .focusing(let start, let end): FocusRunning(start: start, end: end)
-                case .resting(let end): FocusResting(end: end)
+                case .resting(let start, let end): FocusResting(start: start, end: end)
                 }
                 FocusToday()
                 FocusWeekChart()
@@ -28,8 +37,17 @@ struct PhoneFocusView: View {
             .sheet(item: $focus.pending) { s in FocusDoneSheet(session: s) }
             #if DEBUG
             // 调试：`-debugFocus run` 启动时开始一段；`-debugFocus done` 开始后马上结束，打开“专注结束”（`sheet`：不开始，直接打开）；`-debugFocusPicker 1` 打开“做什么”选择器
+            // `-debugFocus restSetup` 打开休息设置；`rest` 开始一段 10 分钟休息（做什么 = 讲书）；`next` 直接显示“接着专注吗”
             .task {
                 guard let mode = UserDefaults.standard.string(forKey: "debugFocus"), focus.phase == .idle else { return }
+                if mode == "restSetup" { focus.mode = .rest; return }
+                if mode == "rest" || mode == "next" {
+                    focus.label = "线代：HW8"
+                    focus.restLabel = "讲书"
+                    focus.restMinutes = 10
+                    if mode == "rest" { focus.startRest(now: Date().addingTimeInterval(-3 * 60)) } else { focus.askNext = true }
+                    return
+                }
                 // 有期末总进度就联动第一块，方便看“这块怎么样了”
                 if let c = model.finals.first, let b = c.blocks.first {
                     focus.link = FocusLink(kind: .finals, group: c.name, item: b.name)
@@ -122,7 +140,6 @@ private struct FocusSetup: View {
                 MinuteDial(minutes: $focus.plannedMinutes)
                     .listRowInsets(EdgeInsets(top: Theme.Space.l, leading: 0, bottom: Theme.Space.l, trailing: 0))
             }
-            Stepper("结束后休息 \(focus.restMinutes) 分钟", value: $focus.restMinutes, in: 0...30)
         }
         Section {
             Button {
@@ -194,18 +211,141 @@ private struct FocusRunning: View {
     }
 }
 
+/// 休息结束了：问一句接着专注吗，一键带上上次的做什么开始
+private struct FocusAskNext: View {
+    @Environment(FocusModel.self) private var focus
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                Label("休息结束了", systemImage: "cup.and.saucer").font(.headline)
+                Text(focus.nextPrompt).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            HStack {
+                Button("先不") { focus.askNext = false }
+                    .buttonStyle(.bordered)
+                Spacer()
+                Button {
+                    focus.startNext()
+                } label: {
+                    Label(focus.plannedMinutes > 0 ? "接着专注 \(focus.plannedMinutes) 分钟" : "接着专注（正计时）", systemImage: "play.fill")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        }
+    }
+}
+
+/// 休息做什么：预设几样 + 其他（自己写），可以不选；再点一下取消
+private struct RestActivityPicker: View {
+    @Environment(FocusModel.self) private var focus
+
+    var body: some View {
+        @Bindable var focus = focus
+        let presets = FocusModel.restActivities
+        let isOther = focus.restOther || (!focus.restLabel.isEmpty && !presets.contains(focus.restLabel))
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: Theme.Space.s)], spacing: Theme.Space.s) {
+            ForEach(presets, id: \.self) { p in
+                chip(p, selected: focus.restLabel == p && !focus.restOther) {
+                    focus.restOther = false
+                    focus.restLabel = focus.restLabel == p ? "" : p
+                }
+            }
+            chip("其他", selected: isOther) {
+                focus.restOther = !isOther
+                focus.restLabel = ""
+            }
+        }
+        .padding(.vertical, 4)
+        if isOther {
+            TextField("休息做什么", text: $focus.restLabel)
+        }
+    }
+
+    private func chip(_ text: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .tint(selected ? Color.accentColor : Color.secondary)
+        .overlay {
+            if selected { Capsule().stroke(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false) }
+        }
+        .buttonBorderShape(.capsule)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// 没开始时的“休息”：做什么（可以不选）、多久 → 开始休息
+private struct RestSetup: View {
+    @Environment(FocusModel.self) private var focus
+
+    var body: some View {
+        @Bindable var focus = focus
+        Section("休息做什么（可以不选）") {
+            RestActivityPicker()
+        }
+        Section("多久") {
+            Picker("分钟", selection: $focus.restMinutes) {
+                ForEach(FocusModel.restPresets, id: \.self) { Text("\($0)").tag($0) }
+            }
+            .pickerStyle(.segmented)
+            MinuteDial(minutes: $focus.restMinutes, range: FocusModel.restDialRange, title: "休息时长")
+                .listRowInsets(EdgeInsets(top: Theme.Space.l, leading: 0, bottom: Theme.Space.l, trailing: 0))
+        }
+        Section {
+            Button {
+                focus.startRest()
+            } label: {
+                Label("开始休息", systemImage: "cup.and.saucer.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        } footer: {
+            Text("休息时切到别的 App 不算离开，可以去听讲书。到点在耳机里说一声，问你接着专注吗。")
+        }
+    }
+}
+
+/// 休息中：倒计时圆环 + 做什么（还能改）+ 结束休息
 private struct FocusResting: View {
     @Environment(FocusModel.self) private var focus
+    let start: Date
     let end: Date
 
     var body: some View {
-        Section("休息") {
+        Section {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                Text(PodcastFmt.clock(max(end.timeIntervalSince(ctx.date), 0)))
-                    .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
-                    .frame(maxWidth: .infinity)
+                let total = end.timeIntervalSince(start)
+                let elapsed = ctx.date.timeIntervalSince(start)
+                ZStack {
+                    Circle().stroke(Theme.green.opacity(0.15), lineWidth: 14)
+                    Circle().trim(from: 0, to: total > 0 ? min(max(elapsed / total, 0), 1) : 1)
+                        .stroke(Theme.green, style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    VStack(spacing: 4) {
+                        Text("休息中").font(.subheadline).foregroundStyle(.secondary)
+                        Text(PodcastFmt.clock(max(end.timeIntervalSince(ctx.date), 0)))
+                            .font(.system(size: 48, weight: .semibold, design: .rounded).monospacedDigit())
+                        Text("\(Fmt.string(end, "H:mm")) 结束").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 240, height: 240)
+                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, Theme.Space.l)
             }
             Button("结束休息") { focus.endRest() }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        } footer: {
+            Text("切到别的 App 不算离开。")
+        }
+        Section("休息做什么（可以不选）") {
+            RestActivityPicker()
         }
     }
 }
@@ -254,9 +394,8 @@ private struct FocusDoneSheet: View {
                     TextField("比如：写完 5B 最后一题", text: $session.note, axis: .vertical).lineLimit(2...5)
                 }
                 Section {
-                    if focus.restMinutes > 0 {
-                        Button("记下，休息 \(focus.restMinutes) 分钟") { save(rest: true) }
-                    }
+                    // 和专注页的“休息”是同一个：时长、做什么用休息那边的设置，休息中还能改做什么
+                    Button("记下，休息 \(focus.restMinutes) 分钟") { save(rest: true) }
                     Button("记下") { save(rest: false) }
                     Button("不记", role: .destructive) { confirmDrop = true }
                 }
@@ -289,11 +428,23 @@ private struct FocusToday: View {
         let day = model.clock
         let today = model.focus.filter { model.calendar.isDate($0.start, inSameDayAs: day) }
         let total = today.reduce(0) { $0 + $1.minutes }
+        let rests = model.rests.filter { model.calendar.isDate($0.start, inSameDayAs: day) }
+        let restTotal = rests.reduce(0) { $0 + $1.minutes }
         Section {
-            if today.isEmpty {
+            if today.isEmpty && rests.isEmpty {
                 Text("今天还没有专注记录。").foregroundStyle(.secondary)
             }
-            ForEach(today.reversed()) { s in
+            ForEach((today + rests).sorted { $0.start > $1.start }) { s in
+                if s.isRest {
+                    HStack {
+                        Label(s.label.isEmpty ? "休息" : "休息 · \(s.label)", systemImage: "cup.and.saucer")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Fmt.string(s.start, "H:mm"))–\(Fmt.string(s.end, "H:mm")) · \(Int(s.minutes.rounded())) 分钟")
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                } else {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text(s.label.isEmpty ? "没写做什么" : s.label).foregroundStyle(s.label.isEmpty ? .secondary : .primary)
@@ -305,12 +456,13 @@ private struct FocusToday: View {
                     Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 .accessibilityElement(children: .combine)
+                }
             }
         } header: {
             HStack {
                 Text("今天")
                 Spacer()
-                Text(FocusFmt.duration(total)).monospacedDigit()
+                Text(FocusFmt.duration(total) + (restTotal > 0 ? " · 休息 \(FocusFmt.duration(restTotal))" : "")).monospacedDigit()
             }
         }
     }

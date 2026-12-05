@@ -146,11 +146,13 @@ struct FocusPickerSheet: View {
     }
 }
 
-/// 拨盘：一圈 = `FocusModel.dialRange` 的上限（180 分钟），每格 5 分钟；沿圆环拖，或点中间的 − / + 调。
+/// 拨盘：一圈 = `range` 的上限（专注 180 分钟，休息 60 分钟），每格 5 分钟；沿圆环拖，或点中间的 − / + 调。
 /// 旋过 0 点不会绕回去（拨到头就停在头上）。
 struct MinuteDial: View {
     @Binding var minutes: Int
-    private let range = FocusModel.dialRange
+    var range = FocusModel.dialRange
+    /// 读屏念的名字
+    var title = "专注时长"
     private let step = FocusModel.dialStep
     private let size: CGFloat = 220
     private let line: CGFloat = 14
@@ -159,12 +161,14 @@ struct MinuteDial: View {
         let frac = Double(minutes) / Double(range.upperBound)
         ZStack {
             Circle().stroke(Color.accentColor.opacity(0.15), lineWidth: line)
-            // 每 15 分钟一个刻度
-            ForEach(0..<(range.upperBound / 15), id: \.self) { i in
-                Capsule().fill(Color.secondary.opacity(i % 4 == 0 ? 0.6 : 0.3))
-                    .frame(width: 2, height: i % 4 == 0 ? 10 : 6)
+            // 一圈 180：每 15 分钟一个刻度、每小时一个长刻度；一圈 60：每 5 分钟一个、每 15 分钟一个长的
+            let tick = range.upperBound <= 60 ? 5 : 15
+            let major = range.upperBound <= 60 ? 15 : 60
+            ForEach(0..<(range.upperBound / tick), id: \.self) { i in
+                Capsule().fill(Color.secondary.opacity(i * tick % major == 0 ? 0.6 : 0.3))
+                    .frame(width: 2, height: i * tick % major == 0 ? 10 : 6)
                     .offset(y: -(size / 2 - line - 10))
-                    .rotationEffect(.degrees(Double(i) / Double(range.upperBound / 15) * 360))
+                    .rotationEffect(.degrees(Double(i) / Double(range.upperBound / tick) * 360))
             }
             Circle().trim(from: 0, to: frac)
                 .stroke(Color.accentColor, style: StrokeStyle(lineWidth: line, lineCap: .round))
@@ -199,7 +203,7 @@ struct MinuteDial: View {
         })
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("专注时长")
+        .accessibilityLabel(title)
         .accessibilityValue("\(minutes) 分钟")
         .accessibilityAdjustableAction { dir in
             switch dir {

@@ -27,6 +27,8 @@ final class PhoneModel {
     var vision = VisionSnapshot.empty
     /// 专注记录（`健康/专注/`），旧的在前
     var focus: [FocusSession] = []
+    /// 休息记录（专注文件里的 `〔休息〕` 行）；`focus` 里没有休息
+    var rests: [FocusSession] = []
     /// CourseOS 学期目录下的 `期末总进度.md`（只读，专注选“做什么”用）；没有或没同步就是空
     var finals: [FinalsCourse] = []
     /// 收藏：卡池、积分、抽到的卡（手机只看，抽卡在电脑上）
@@ -119,7 +121,9 @@ final class PhoneModel {
         finance = config.plugins.finance ? FinanceStore(vault: root).load(calendar: calendar) : .empty
         trips = config.plugins.travel ? TravelStore(vault: root).loadTrips(calendar: calendar) : []
         vision = config.plugins.vision ? VisionStore(vault: root).load(calendar: calendar) : .empty
-        focus = FocusStore(vault: root).load(calendar: calendar)
+        let focusAll = FocusStore(vault: root).loadAll(calendar: calendar)
+        focus = focusAll.filter { $0.kind == .focus }
+        rests = focusAll.filter { $0.kind == .rest }
         cards = config.plugins.cards ? CardsStore(vault: root).load(calendar: calendar) : .empty
         finals = config.courseos.resolvedSemesterURL(vault: root).map { FinalsProgress.load(semester: $0) } ?? []
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {
@@ -170,6 +174,20 @@ final class PhoneModel {
             return false
         }
         if let link = s.link { completeStep(link, root: root) }
+        return true
+    }
+
+    /// 休息结束：同样追加到开始那天的专注文件（`〔休息〕` 行）
+    func saveRest(_ s: FocusSession) -> Bool {
+        guard let root = vaultRoot else { return false }
+        let store = FocusStore(vault: root)
+        do {
+            try store.append(s, calendar: calendar)
+            rests = store.loadRests(calendar: calendar)
+        } catch {
+            notice = "休息没记上：\(error.localizedDescription)"
+            return false
+        }
         return true
     }
 
