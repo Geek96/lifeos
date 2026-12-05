@@ -383,10 +383,58 @@ public struct VisionStore: Sendable {
               current.text.hasPrefix(step.text) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let indent = String(lines[step.line].prefix { $0 == " " || $0 == "\t" })
-        lines[step.line] = indent + (current.done ? "- [ ] " : "- [x] ") + current.text
+        guard let flipped = StepCheckbox.set(lines[step.line], done: !current.done) else { throw CocoaError(.fileWriteUnknown) }
+        lines[step.line] = flipped
         try lines.joined(separator: "\n").write(to: project.fileURL, atomically: true, encoding: .utf8)
         return before
+    }
+}
+
+/// 项目步骤的勾选框：电脑版勾 / 取消（`VisionStore.toggleStep`）和手机专注结束时勾上（`ProjectStepTick`）共用
+public enum StepCheckbox {
+    /// 把 `- [ ] …` / `- [x] …` 这一行的勾选框设成 `done`，只换方括号里那一个字符（`X` 取消时也变空格），其他字符原样。
+    /// 不是勾选行返回 nil。
+    public static func set(_ line: String, done: Bool) -> String? {
+        guard Trip.checkbox(line) != nil,
+              let start = line.firstIndex(where: { !$0.unicodeScalars.allSatisfy(CharacterSet.whitespaces.contains) }) else { return nil }
+        let mark = line.index(start, offsetBy: 3)
+        var out = line
+        out.replaceSubrange(mark...mark, with: done ? "x" : " ")
+        return out
+    }
+}
+
+/// 按步骤原文勾上项目文件里的一步（手机专注结束、选了“做完了”时用）。
+/// 只认 `## 步骤` 一节里文字（去掉行尾日期）和原文对得上的那一步；只改勾选框那一个字符。
+public enum ProjectStepTick {
+    public enum Outcome: Equatable, Sendable {
+        /// 勾上了
+        case ticked
+        /// 对得上的那一步已经勾了，不重复写
+        case alreadyDone
+        /// 没找到这一步（电脑上改过、删了，或者文件不是项目）
+        case notFound
+        /// 同名的步骤不止一步（有没勾的），或者同名的项目不止一个，不知道该勾哪一步，不写
+        case ambiguous
+    }
+
+    /// `same` 判断步骤原文（去掉行尾日期）是不是要找的那一步。返回新全文（nil = 不写）和结果。
+    public static func tick(_ text: String, calendar: Calendar = .current,
+                            matches same: (String) -> Bool) -> (text: String?, outcome: Outcome) {
+        guard let p = VisionProject.parse(text: text, fileURL: URL(fileURLWithPath: "/"), calendar: calendar) else { return (nil, .notFound) }
+        var lines = text.components(separatedBy: "\n")
+        let hits = p.steps.filter { same($0.text) }
+        let open = hits.filter { !$0.done }
+        guard !open.isEmpty else { return (nil, hits.isEmpty ? .notFound : .alreadyDone) }
+        // 同名（或规整后撞名）的不止一步：就算只剩一步没勾，也可能是联动的那步刚在电脑上勾了，剩下的不是这一步，不写
+        guard hits.count == 1 else { return (nil, .ambiguous) }
+        let i = open[0].line
+        // 再核对一遍那一行：还是没勾、文字还对得上
+        guard i < lines.count, let current = Trip.checkbox(lines[i]), !current.done,
+              same(VisionProject.splitDate(current.text, calendar: calendar).0),
+              let ticked = StepCheckbox.set(lines[i], done: true) else { return (nil, .notFound) }
+        lines[i] = ticked
+        return (lines.joined(separator: "\n"), .ticked)
     }
 }
 

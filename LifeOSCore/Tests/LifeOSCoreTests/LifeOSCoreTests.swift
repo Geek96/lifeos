@@ -1878,3 +1878,94 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
         #expect(snap.openSteps[0].steps.map(\.text) == ["没做的"])
     }
 }
+
+/// 手机专注结束选“做完了”时勾上远景步骤（2026-12-05）
+@Suite struct FocusCompleteStepTests {
+    private func vault(_ projects: [String: String]) throws -> (VisionStore, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = VisionStore(vault: dir)
+        try FileManager.default.createDirectory(at: store.projectsDir, withIntermediateDirectories: true)
+        for (name, text) in projects {
+            try text.write(to: store.projectsDir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        return (store, dir.appendingPathComponent("scratch"))
+    }
+
+    private let text = "---\ntype: project\ntitle: LifeOS 全面升级\n---\n## 步骤\n- [x] 做选择器\n  - [ ] 勾〔步骤〕：做完了 · 2026-12-06   \n- [ ] 写测试\n\n## 进展记录\n- [ ] 写测试\n"
+
+    private func link(_ item: String, _ p: FocusLink.Progress? = .done, group: String = "LifeOS 全面升级") -> FocusLink {
+        FocusLink(kind: .project, group: group, item: item, progress: p)
+    }
+
+    @Test func checkboxChangesOnlyOneCharacter() {
+        #expect(StepCheckbox.set("  - [ ] 写 · 2026-12-06  ", done: true) == "  - [x] 写 · 2026-12-06  ")
+        #expect(StepCheckbox.set("\t- [X] 写", done: false) == "\t- [ ] 写")
+        #expect(StepCheckbox.set("- 不是勾选", done: true) == nil)
+    }
+
+    @Test func ticksOnlyThatStepByteForByte() throws {
+        let (store, scratch) = try vault(["a.md": text])
+        let url = store.projectsDir.appendingPathComponent("a.md")
+        // 标记里的步骤文字被规整过（〔〕→[]、结尾“：做完了”→“:做完了”），照样对得上；行尾日期和空格原样
+        let l = link("勾〔步骤〕：做完了")
+        #expect(try store.completeStep(l, calendar: cal, scratch: scratch) == .ticked)
+        let after = try String(contentsOf: url, encoding: .utf8)
+        #expect(after == text.replacingOccurrences(of: "  - [ ] 勾〔步骤〕", with: "  - [x] 勾〔步骤〕"))
+        // 已经勾了：不重复写
+        #expect(try store.completeStep(l, calendar: cal, scratch: scratch) == .alreadyDone)
+        #expect(try String(contentsOf: url, encoding: .utf8) == after)
+        // “写测试”只认步骤一节里的那一行，进展记录里的同名行不动
+        #expect(try store.completeStep(link("写测试"), calendar: cal, scratch: scratch) == .ticked)
+        #expect(try String(contentsOf: url, encoding: .utf8).hasSuffix("- [x] 写测试\n\n## 进展记录\n- [ ] 写测试\n"))
+    }
+
+    @Test func otherProgressAndFinalsNeverWrite() throws {
+        let (store, scratch) = try vault(["a.md": text])
+        let url = store.projectsDir.appendingPathComponent("a.md")
+        for p in [nil, FocusLink.Progress.untouched, .partial] {
+            #expect(try store.completeStep(link("写测试", p), calendar: cal, scratch: scratch) == nil)
+        }
+        let finals = FocusLink(kind: .finals, group: "LifeOS 全面升级", item: "写测试", progress: .done)
+        #expect(try store.completeStep(finals, calendar: cal, scratch: scratch) == nil)
+        #expect(try String(contentsOf: url, encoding: .utf8) == text)
+    }
+
+    @Test func notFoundDoesNotWrite() throws {
+        let (store, scratch) = try vault(["a.md": text])
+        let url = store.projectsDir.appendingPathComponent("a.md")
+        #expect(try store.completeStep(link("电脑上改了名的步骤"), calendar: cal, scratch: scratch) == .notFound)
+        #expect(try store.completeStep(link("写测试", group: "别的项目"), calendar: cal, scratch: scratch) == .notFound)
+        #expect(try String(contentsOf: url, encoding: .utf8) == text)
+        // 项目文件夹不存在也不新建
+        let (empty, s2) = try vault([:])
+        try FileManager.default.removeItem(at: empty.projectsDir)
+        #expect(try empty.completeStep(link("写测试"), calendar: cal, scratch: s2) == .notFound)
+        #expect(!FileManager.default.fileExists(atPath: empty.projectsDir.path))
+    }
+
+    @Test func sameNameSteps() throws {
+        // 同名的一个勾了一个没勾：可能联动的那步刚在电脑上勾了，保守起见不写
+        let one = "---\ntype: project\ntitle: P\n---\n## 步骤\n- [x] 复习\n- [ ] 复习 · 2026-12-08\n"
+        // 两个都没勾：不知道是哪一步，不写
+        let two = "---\ntype: project\ntitle: Q\n---\n## 步骤\n- [ ] 复习\n- [ ] 复习\n"
+        let (store, scratch) = try vault(["p.md": one, "q.md": two])
+        #expect(try store.completeStep(link("复习", group: "P"), calendar: cal, scratch: scratch) == .ambiguous)
+        #expect(try String(contentsOf: store.projectsDir.appendingPathComponent("p.md"), encoding: .utf8) == one)
+        // 规整后撞名（〔A〕和 [A]）也算同名
+        let three = "---\ntype: project\ntitle: R〔1〕\n---\n## 步骤\n- [x] 写〔A〕\n- [ ] 写[A]\n"
+        let (s3, sc3) = try vault(["r.md": three])
+        #expect(try s3.completeStep(link("写〔A〕", group: "R〔1〕"), calendar: cal, scratch: sc3) == .ambiguous)
+        #expect(try String(contentsOf: s3.projectsDir.appendingPathComponent("r.md"), encoding: .utf8) == three)
+        // 标题里带〔〕也能找到项目
+        let four = "---\ntype: project\ntitle: R〔1〕\n---\n## 步骤\n- [ ] 写〔A〕\n"
+        let (s4, sc4) = try vault(["r.md": four])
+        #expect(try s4.completeStep(link("写〔A〕", group: "R〔1〕"), calendar: cal, scratch: sc4) == .ticked)
+        #expect(try store.completeStep(link("复习", group: "Q"), calendar: cal, scratch: scratch) == .ambiguous)
+        #expect(try String(contentsOf: store.projectsDir.appendingPathComponent("q.md"), encoding: .utf8) == two)
+        // 两个项目同名：也不写
+        let (dup, s2) = try vault(["p.md": one, "p2.md": one])
+        #expect(try dup.completeStep(link("复习", group: "P"), calendar: cal, scratch: s2) == .ambiguous)
+        #expect(try String(contentsOf: dup.projectsDir.appendingPathComponent("p.md"), encoding: .utf8) == one)
+        #expect(try String(contentsOf: dup.projectsDir.appendingPathComponent("p2.md"), encoding: .utf8) == one)
+    }
+}

@@ -245,7 +245,9 @@ private struct FocusDoneSheet: View {
                     } header: {
                         Text("这块怎么样了")
                     } footer: {
-                        Text("\(link.kind.rawValue) · \(link.group) › \(link.item)。只记在专注记录里，之后让 agent 据此更新\(link.kind == .finals ? "期末总进度" : "项目步骤")。")
+                        Text("\(link.kind.rawValue) · \(link.group) › \(link.item)。" + (link.kind == .finals
+                             ? "只记在专注记录里，之后让 agent 据此更新期末总进度。"
+                             : "选“做完了”会在项目里直接勾上这一步；其他只记在专注记录里。"))
                     }
                 }
                 Section("做了什么（可以不写）") {

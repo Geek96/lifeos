@@ -2,9 +2,9 @@ import SwiftUI
 import LifeOSCore
 
 /// 手机版：内容由电脑决定，手机通过 Möbius Sync（Syncthing，发送和接收）拿到 vault。
-/// 写入只有四种：`toggleShopping` 只改 `健康/购物清单.md` 里那一行的勾选框（`ShoppingList.toggle`）；
+/// 写入只有五种：`toggleShopping` 只改 `健康/购物清单.md` 里那一行的勾选框（`ShoppingList.toggle`）；
 /// `saveFocus` 往 `健康/专注/当天.md` 追加一行（这个文件夹只有手机写）；`saveWorkout` 在 `健康/训练记录/` 新建一个文件（不覆盖）；
-/// `phoneUsed` 推算的睡眠只补 `健康/睡眠/` 里还没有的那天。不删除、不改名任何文件。
+/// `phoneUsed` 推算的睡眠只补 `健康/睡眠/` 里还没有的那天；专注联动远景步骤、选了“做完了”时 `completeStep` 只把那一步的勾选框勾上。不删除、不改名任何文件。
 /// 用户在“文件”里选同步过来的文件夹（选 vault 本身或它的上级都行）；选上级时 CourseOS 学期目录也在授权范围内。
 @Observable
 @MainActor
@@ -165,10 +165,30 @@ final class PhoneModel {
         do {
             try store.append(s, calendar: calendar)
             focus = store.load(calendar: calendar)
-            return true
         } catch {
             notice = "专注没记上：\(error.localizedDescription)"
             return false
+        }
+        if let link = s.link { completeStep(link, root: root) }
+        return true
+    }
+
+    /// 专注联动的是远景步骤、选了“做完了”：在项目文件里勾上那一步（手机写的第五样，2026-12-05 用户同意）。
+    /// 专注记录已经写好了，这里勾不上只提示一句，不影响记录；期末总进度永远不写（`completeStep` 对期末返回 nil）。
+    private func completeStep(_ link: FocusLink, root: URL) {
+        guard config.plugins.vision else { return }
+        let store = VisionStore(vault: root)
+        do {
+            guard let outcome = try store.completeStep(link, calendar: calendar) else { return }
+            switch outcome {
+            case .ticked: notice = "已勾上：\(link.item)"
+            case .alreadyDone: notice = "这一步已经勾过了"
+            case .notFound: notice = "没找到这一步，电脑上可能改过；专注已记下"
+            case .ambiguous: notice = "有同名的步骤或项目，没自动勾，到电脑上勾一下"
+            }
+            vision = store.load(calendar: calendar)
+        } catch {
+            notice = "步骤没勾上：\(error.localizedDescription)"
         }
     }
 

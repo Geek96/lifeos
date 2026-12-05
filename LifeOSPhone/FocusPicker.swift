@@ -2,7 +2,7 @@ import SwiftUI
 import LifeOSCore
 
 /// 专注“做什么”的选择器：分组、可搜索。来源：今天的事项、最近用过的、期末总进度的块、远景项目没勾的步骤。
-/// 选了期末 / 远景的，专注结束时会问“这块怎么样了”，只记在专注记录里（App 不改期末总进度、不勾项目步骤）。
+/// 选了期末 / 远景的，专注结束时会问“这块怎么样了”，记在专注记录里（App 不改期末总进度；远景步骤选“做完了”时手机直接勾上）。
 struct FocusPickerSheet: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss

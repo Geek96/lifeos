@@ -2,7 +2,8 @@ import Foundation
 
 // 专注“做什么”的来源（专注升级第一期）：期末总进度的块、远景项目没勾的步骤。
 // 选了这两类来源时，专注记录那一行的备注末尾带一个标记（`FocusLink`），写明来源和“这块怎么样了”。
-// App 永远不改 CourseOS 学期目录里的文件，远景步骤也不在这里勾；agent 之后读专注记录，再去改 `期末总进度.md` / 项目步骤。
+// App 永远不改 CourseOS 学期目录里的文件，期末总进度由 agent 之后读专注记录再改；
+// 远景步骤：手机结束时选了“做完了”就直接勾上（`VisionStore.completeStep`，2026-12-05 用户同意），其他状态不碰项目文件。
 
 // MARK: - 联动标记
 
@@ -202,5 +203,46 @@ public extension VisionSnapshot {
             let open = p.steps.filter { !$0.done }
             return open.isEmpty ? nil : (p, open)
         }
+    }
+}
+
+// MARK: - 专注结束时勾上远景步骤
+
+public extension FocusLink {
+    /// 步骤原文按标记里的写法规整后是不是这一个（标记里的文字换过 〔〕›| 等符号）
+    func isItem(_ text: String) -> Bool {
+        FocusLink(kind: kind, group: group, item: text).item == item
+    }
+
+    func isGroup(_ title: String) -> Bool {
+        Self.sanitize(title) == group
+    }
+}
+
+public extension VisionStore {
+    /// 手机专注结束：联动的是远景步骤、并且选了“做完了”，就在项目文件里把那一步勾上。
+    /// 其他情况（期末、没选、没动、做了一部分）返回 nil，什么都不碰——期末总进度永远不在 App 里写。
+    /// 经 `SafeFileWrite.update`：协调器里从磁盘重读，按项目标题 + 步骤原文 + 没勾找那一行，只改勾选框一个字符；
+    /// 找不到 / 已经勾了 / 同名步骤或项目不止一个就不写，返回原因。项目文件不存在不会新建。
+    func completeStep(_ link: FocusLink, calendar: Calendar = .current,
+                      scratch: URL = FileManager.default.temporaryDirectory) throws -> ProjectStepTick.Outcome? {
+        guard link.kind == .project, link.progress == .done else { return nil }
+        let files = HealthStore.markdownFiles(in: projectsDir).filter { url in
+            guard let text = try? String(contentsOf: url, encoding: .utf8),
+                  let p = VisionProject.parse(text: text, fileURL: url, calendar: calendar) else { return false }
+            return link.isGroup(p.title)
+        }
+        guard !files.isEmpty else { return .notFound }
+        guard files.count == 1 else { return .ambiguous }
+        var outcome = ProjectStepTick.Outcome.notFound
+        try SafeFileWrite.update(files[0], scratch: scratch) { before in
+            // 重读后再核对一遍是不是这个项目（标题在电脑上改过就不写）
+            guard let before, let p = VisionProject.parse(text: before, fileURL: files[0], calendar: calendar),
+                  link.isGroup(p.title) else { return nil }
+            let r = ProjectStepTick.tick(before, calendar: calendar) { link.isItem($0) }
+            outcome = r.outcome
+            return r.text
+        }
+        return outcome
     }
 }

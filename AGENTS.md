@@ -27,7 +27,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   电脑版检查器“这一次”：只改这一次…（`OccurrenceEditorSheet`）/ 取消这一次 / 恢复成原样，经 `VaultStore.setException` 写回；
   拖动已调整过的那一次只改它自己，拖动其他的仍是整个系列。界面用 `Occurrence.adjustedSystemImage` 图标 + 文字标出（不只靠颜色）。
   手机版只显示。注意：改系列的 start（编辑或拖动整个系列）不会跟着改 `exceptions` 的 date，挪了日期后旧例外可能对不上。
-- `templates/vault/` 是新 vault 的模板（RULES.md 第 14 版、入口文件、收件箱、lifeos.json 示例）。
+- `templates/vault/` 是新 vault 的模板（RULES.md 第 15 版、入口文件、收件箱、lifeos.json 示例）。
 
 ## 插件
 
@@ -104,15 +104,21 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
 
 ## 手机版（`LifeOSPhone/`）
 
-- **手机只写四样**（后三样是 2026-11-05 用户同意的）：勾购物清单、专注、训练、睡眠；其他内容由电脑决定。
-  后三样的读写在 `LifeOSCore/PhoneRecords.swift`，都经 `SafeFileWrite.update`（NSFileCoordinator 里从磁盘重读 → 改 → 写到 App 临时目录再 rename）：
+- **手机只写五样**（专注、训练、睡眠是 2026-11-05 用户同意的，第五样是 2026-12-05 同意的）：勾购物清单、专注、训练、睡眠、专注结束时勾上联动的远景步骤；其他内容由电脑决定。
+  专注、训练、睡眠的读写在 `LifeOSCore/PhoneRecords.swift`，都经 `SafeFileWrite.update`（NSFileCoordinator 里从磁盘重读 → 改 → 写到 App 临时目录再 rename）：
   - 专注：`FocusStore.append` 往 `健康/专注/当天.md` 追加一行（只有手机写这个文件夹）。界面 `PhoneFocusView.swift`（底栏“专注”），
     状态 `FocusModel.swift`：时长 = 预设 25/45/60/90 分钟 + 拨盘（`MinuteDial`，5–180 分钟、每格 5 分钟，一圈 180；沿圆环拖或点 − / +）或正计时；
     “做什么”可以自己写，或从选择器选（`LifeOSPhone/FocusPicker.swift` 的 `FocusPickerSheet`，2026-12-05 专注升级第一期）：分组、可搜索，来源是今天的事项、最近用过的、
     期末总进度的块（`LifeOSCore/FocusSources.swift` 的 `FinalsProgress`：只读学期目录 `_exports/期末总进度.md`（没有再读根目录下的），每个 `## ` 小节里第一列是 ☐ / ◐ / ☑ 的表，☑ 排最后；`PhoneModel.finals`）、
     远景项目没勾的步骤（`VisionSnapshot.openSteps`）。选了期末 / 远景的，`FocusModel.link`（`FocusLink`）记着来源，自己把“做什么”改成别的就清掉；
     结束页多一个“这块怎么样了”（没动 / 做了一部分 / 做完了，可以不选）。来源和状态写进专注记录那一行“备注”格末尾的标记 `〔期末：课 › 块：做完了〕`
-    （`FocusLink.marker` / `split`，读的时候从备注里拆出来，旧行照常读；格式见 RULES 第 14 版）——**App 不改期末总进度、不勾远景步骤**，由 agent 之后据此更新；切到别的 App 超过 15 秒记一次离开，
+    （`FocusLink.marker` / `split`，读的时候从备注里拆出来，旧行照常读；格式见 RULES 第 14 版）。**期末总进度 App 永远不写**，由 agent 之后据此更新；
+    **远景步骤**（第五样）：结束时选了“做完了”，`PhoneModel.saveFocus` 先写专注记录，再调 `VisionStore.completeStep`（`FocusSources.swift`）：
+    按项目标题找到 `远景/项目/` 里唯一的那个文件，经 `SafeFileWrite.update` 从磁盘重读，用 `ProjectStepTick.tick`（`Vision.swift`）按步骤原文（去掉行尾日期、按标记规整）+ 没勾
+    在 `## 步骤` 一节里找那一行，只把勾选框那个字符换成 `x`（`StepCheckbox.set`，电脑版 `VisionStore.toggleStep` 也用它）；
+    远景插件没开就不碰（也不提示）；找不到、已经勾了、同名步骤不止一步（规整后撞名也算，哪怕只剩一步没勾）或项目同名就不写，底部提示一句，专注记录和标记照常；“没动”“做了一部分”“不说”不碰项目文件（RULES 第 15 版）。
+    手机开始写 `远景/项目/*.md` 后，电脑刚改过、还没同步时可能出 Syncthing 冲突副本（`.sync-conflict-*`，会被当成同名项目），由 agent 合并。
+    切到别的 App 超过 15 秒记一次离开，
     锁屏不算（`LifeOSCore/FocusAway.swift`：锁屏 / 解锁通知 + 活着时每秒看 `isProtectedDataAvailable`，锁着的时间扣掉；后台期间 App 被挂起过就不记这次离开；
     `AudioCue` 在音频被打断、设备变了、音频服务重置后重新放静音；调试记录 `FocusLog` 存 UserDefaults，专注页最下面“离开判定记录”能看）；到点语音 + 本地通知（后备）；结束写一句、可接着休息。电脑版今天卡片显示专注了多久（`AppModel.focus`）。
   - 训练：今天页“今天练什么”（`PhoneWorkoutView.swift` 的 `PhoneTrainingSection`，按 `训练计划.md` 今天那行 + `动作/` 的目标和 `Exercise.suggestedWeight`）→ 全屏训练页；
