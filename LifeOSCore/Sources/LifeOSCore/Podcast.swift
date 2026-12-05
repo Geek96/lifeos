@@ -17,6 +17,8 @@ public struct PodcastEpisode: Identifiable, Hashable, Sendable {
     public var fileURL: URL
     /// 同名 `.md` 讲稿（没有就是 nil）
     public var notesURL: URL?
+    /// 同名 `.timing.json`：`synth.py` 写的每段开始时间，讲稿“跟随”用（没有就是 nil，App 按章节估算）
+    public var timingURL: URL?
     public var summary: String?
     public var published: Date?
     /// 订阅源里写的时长（秒）；没写时播放后由 App 记下实际时长
@@ -155,6 +157,137 @@ public enum PodcastNotes {
     }
 }
 
+/// `synth.py` 合成时写的 `.timing.json`：念出来的每一段（不算标题和停顿行）第一句开始的秒数，按讲稿顺序
+public struct PodcastTiming: Decodable, Sendable {
+    public struct Para: Decodable, Sendable {
+        public var start: TimeInterval
+        /// 这一段去掉“**甲：**”和 markdown 符号后的前 20 个字，核对用
+        public var text: String
+    }
+    public var paras: [Para]
+
+    public init(paras: [Para]) { self.paras = paras }
+
+    public static func load(_ url: URL?) -> PodcastTiming? {
+        guard let url, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(PodcastTiming.self, from: data)
+    }
+}
+
+/// 讲稿“跟随”：算出每段在音频里从第几秒开始，播放时找到正在念的那段
+public extension PodcastNotes {
+    /// 一段（`block` 是 `Block.id`）在音频里开始的秒数
+    struct Cue: Hashable, Sendable {
+        public var block: Int
+        public var start: TimeInterval
+    }
+
+    /// 会被念出来的段落：普通段落，不算停顿行（和 `synth.py` 一致：`#` 标题不念）
+    static func isSpoken(_ b: Block) -> Bool { b.level == 0 && !isPause(b) }
+
+    /// “（停 4 秒）”里的秒数
+    static func pauseSeconds(_ b: Block) -> TimeInterval {
+        let digits = b.text.filter { $0.isNumber || $0 == "." }
+        return TimeInterval(digits) ?? 0
+    }
+
+    /// 和 `synth.py` 写进 timing 的核对文字一样：去掉开头的“**甲：**”、`*_`>` 和换行，取前 20 个字
+    static func timingKey(_ text: String) -> String {
+        var t = text
+        if t.hasPrefix("**"), let r = t.range(of: #"^\*\*(.+?)[：:]\*\*\s*"#, options: .regularExpression) {
+            t.removeSubrange(r)
+        }
+        t = t.replacingOccurrences(of: #"[*_`>\n]"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(String.UnicodeScalarView(t.unicodeScalars.prefix(20)))
+    }
+
+    /// 每段的开始时间（按顺序）。有 timing、段数对得上、核对文字大多一样，就用它；
+    /// 否则按章节估算：章节开头的时间是准的（m4a 里写的），章节里面按字数分，停顿行按它写的秒数。
+    static func cues(blocks: [Block], timing: PodcastTiming?, chapters: [PodcastChapter], duration: TimeInterval) -> (cues: [Cue], exact: Bool) {
+        let spoken = blocks.filter(isSpoken)
+        if let timing, timing.paras.count == spoken.count, !spoken.isEmpty {
+            let same = zip(spoken, timing.paras).filter { timingKey($0.text) == $1.text }.count
+            // 九成以上一致，且最后一段也对得上（中间删一段、后面加一段这种错位，最后一段一般对不上）
+            if same * 10 >= spoken.count * 9, let last = spoken.last, timingKey(last.text) == timing.paras.last?.text {
+                return (zip(spoken, timing.paras).map { Cue(block: $0.id, start: $1.start) }, true)
+            }
+        }
+        return (estimate(blocks: blocks, chapters: chapters, duration: duration), false)
+    }
+
+    /// 估算：每段的“念多久”按字数（中文约 4.6 字 / 秒，英文单词约 0.35 秒）加段间停顿，再按章节区间拉伸到对得上
+    static func estimate(blocks: [Block], chapters: [PodcastChapter], duration: TimeInterval) -> [Cue] {
+        enum Item { case speech(Int, Double), pause(Double) }
+        var items: [Item] = []
+        var anchors: [(item: Int, time: TimeInterval)] = []
+        var pendingChapter: TimeInterval?
+        for b in blocks {
+            if b.level > 0 {
+                if let c = chapter(for: b, in: chapters) { pendingChapter = c.start }
+            } else if isPause(b) {
+                items.append(.pause(pauseSeconds(b)))
+            } else {
+                if let t = pendingChapter { anchors.append((items.count, t)); pendingChapter = nil }
+                items.append(.speech(b.id, nominalSeconds(timingKeyFull(b.text)) + 0.6))
+            }
+        }
+        guard items.contains(where: { if case .speech = $0 { true } else { false } }) else { return [] }
+        if anchors.first?.item != 0 { anchors.insert((0, 0), at: 0) }
+        // 章节时间必须往后走；乱序的锚点丢掉
+        var clean: [(item: Int, time: TimeInterval)] = []
+        for a in anchors where clean.last.map({ a.item > $0.item && a.time > $0.time }) ?? true { clean.append(a) }
+
+        var out: [Cue] = []
+        for (k, a) in clean.enumerated() {
+            let endItem = k + 1 < clean.count ? clean[k + 1].item : items.count
+            let endTime: TimeInterval? = k + 1 < clean.count ? clean[k + 1].time : (duration > a.time ? duration : nil)
+            let slice = items[a.item..<endItem]
+            var speech = 0.0, pause = 0.0
+            for it in slice {
+                switch it { case .speech(_, let s): speech += s; case .pause(let p): pause += p }
+            }
+            let scale = endTime.map { speech > 0 ? max(0.1, ($0 - a.time - pause) / speech) : 1 } ?? 1
+            var t = a.time
+            for it in slice {
+                switch it {
+                // 停顿行加起来比这一章还长时（讲稿合成后加过停顿），不能越过下一章的开头，保证时间往后走
+                case .speech(let id, let s): out.append(Cue(block: id, start: min(t, endTime ?? t))); t += s * scale
+                case .pause(let p): t += p
+                }
+            }
+        }
+        return out
+    }
+
+    /// 正在念的那段的 id：开始时间不晚于当前位置的最后一段；还没念到第一段时是第一段
+    static func block(at t: TimeInterval, in cues: [Cue]) -> Int? {
+        guard !cues.isEmpty else { return nil }
+        var lo = 0, hi = cues.count - 1, best = 0
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            if cues[mid].start <= t + 0.2 { best = mid; lo = mid + 1 } else { hi = mid - 1 }
+        }
+        return cues[best].block
+    }
+
+    private static func timingKeyFull(_ text: String) -> String {
+        var t = text
+        if t.hasPrefix("**"), let r = t.range(of: #"^\*\*(.+?)[：:]\*\*\s*"#, options: .regularExpression) { t.removeSubrange(r) }
+        return t
+    }
+
+    private static func nominalSeconds(_ text: String) -> Double {
+        var cjk = 0, words = 0, inWord = false
+        for u in text.unicodeScalars {
+            if (0x4E00...0x9FFF).contains(u.value) { cjk += 1; inWord = false }
+            else if CharacterSet.alphanumerics.contains(u) { if !inWord { words += 1 }; inWord = true }
+            else { inWord = false }
+        }
+        return max(0.5, Double(cjk) / 4.6 + Double(words) * 0.35)
+    }
+}
+
 public enum PodcastLibrary {
     public static let audioExtensions: Set<String> = ["m4a", "mp3", "m4b", "aac", "wav", "aif", "aiff", "caf", "flac"]
 
@@ -184,12 +317,14 @@ public enum PodcastLibrary {
             let name = url.lastPathComponent
             let item = feeds["\(showID)/\(name)"] ?? feeds[name]
             let notes = url.deletingPathExtension().appendingPathExtension("md")
+            let timing = url.deletingPathExtension().appendingPathExtension("timing.json")
             return PodcastEpisode(
                 id: "\(showID)/\(name)",
                 showID: showID,
                 title: item.map { displayTitle($0.title, show: showID) } ?? url.deletingPathExtension().lastPathComponent,
                 fileURL: url,
                 notesURL: fm.fileExists(atPath: notes.path) ? notes : nil,
+                timingURL: fm.fileExists(atPath: timing.path) ? timing : nil,
                 summary: item?.summary,
                 published: item?.published,
                 duration: item?.duration

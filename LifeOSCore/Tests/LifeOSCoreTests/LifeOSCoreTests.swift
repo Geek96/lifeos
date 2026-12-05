@@ -1450,6 +1450,66 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
     }
 }
 
+@Suite struct PodcastFollowTests {
+    let raw = """
+    # 第一集
+
+    **乙：** 开场一句。
+
+    ## 第一块
+
+    **甲：** 第一段，*强调*一下
+    接着一行。
+
+    （停 4 秒）
+
+    **甲：** 第二段。
+
+    ## 第二块
+
+    第三段 English words here.
+    """
+
+    @Test func timingKeyMatchesSynth() {
+        // synth.py：去掉“**甲：**”、*_`> 和换行，取前 20 个字
+        #expect(PodcastNotes.timingKey("**甲：** 第一段，*强调*一下\n接着一行。") == "第一段，强调一下接着一行。")
+        #expect(PodcastNotes.timingKey(String(repeating: "字", count: 30)).count == 20)
+    }
+
+    @Test func exactTimingUsedWhenCountsMatch() {
+        let b = PodcastNotes.parse(raw)
+        let timing = PodcastTiming(paras: [
+            .init(start: 0, text: "开场一句。"), .init(start: 5, text: "第一段，强调一下接着一行。"),
+            .init(start: 14, text: "第二段。"), .init(start: 20, text: "第三段 English words he"),
+        ])
+        let (cues, exact) = PodcastNotes.cues(blocks: b, timing: timing, chapters: [], duration: 30)
+        #expect(exact)
+        #expect(cues.map(\.block) == [1, 3, 5, 7])
+        #expect(PodcastNotes.block(at: 0, in: cues) == 1)
+        #expect(PodcastNotes.block(at: 13.7, in: cues) == 3)
+        #expect(PodcastNotes.block(at: 14, in: cues) == 5)
+        #expect(PodcastNotes.block(at: 99, in: cues) == 7)
+        // 段数对不上（讲稿改过）就改用估算
+        let short = PodcastTiming(paras: Array(timing.paras.prefix(3)))
+        #expect(!PodcastNotes.cues(blocks: b, timing: short, chapters: [], duration: 30).exact)
+    }
+
+    @Test func estimateAnchorsOnChapters() {
+        let b = PodcastNotes.parse(raw)
+        let ch = [PodcastChapter(title: "开场", start: 0), PodcastChapter(title: "第一块", start: 4),
+                  PodcastChapter(title: "第二块", start: 30)]
+        let (cues, exact) = PodcastNotes.cues(blocks: b, timing: nil, chapters: ch, duration: 40)
+        #expect(!exact)
+        #expect(cues.map(\.block) == [1, 3, 5, 7])
+        #expect(cues[0].start == 0)
+        #expect(cues[1].start == 4)        // 章节开头是准的
+        #expect(cues[2].start > 4 + 4)     // 停顿行的 4 秒算进去
+        #expect(cues[2].start < 30)
+        #expect(cues[3].start == 30)
+        #expect(PodcastNotes.cues(blocks: [], timing: nil, chapters: ch, duration: 40).cues.isEmpty)
+    }
+}
+
 @Suite struct PhoneRecordTests {
     private func tempVault() -> URL {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("lifeos-test-\(UUID().uuidString)")

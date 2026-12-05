@@ -461,38 +461,121 @@ struct PodcastPlayerSheet: View {
 
 /// 讲稿：和音频同名的 .md，一段一段显示。记住每集看到第几段（存在手机本地），下次打开接着看；
 /// 和章节同名的小标题可以点，点了音频跳到那一章。
+/// “跟随”打开时（存在手机本地，所有集通用），这集正在放就把正在念的那段标出来、自动滚到眼前；
+/// 自己动手翻就先不跟，点“回到正在念的”再接着跟。每段的时间来自 `.timing.json`，没有就按章节和字数估算。
 struct PodcastNotesSheet: View {
     static let positionKey = "podcastNotesPosition"
 
     @Environment(PodcastModel.self) private var podcast
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("podcastNotesFollow") private var follow = false
     let episode: PodcastEpisode
     @State private var blocks: [PodcastNotes.Block] = []
     @State private var chapters: [PodcastChapter] = []
+    @State private var cues: [PodcastNotes.Cue] = []
+    @State private var exact = true
     @State private var top: Int?
     @State private var loaded = false
+    /// 跟随时用户自己翻开了：先不自动滚
+    @State private var detached = false
+
+    private var isThisEpisode: Bool { podcast.current?.id == episode.id }
+    /// 正在念的那段（跟随打开、这集正在放时才有）
+    private var speaking: Int? {
+        guard follow, isThisEpisode else { return nil }
+        return PodcastNotes.block(at: podcast.position, in: cues)
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                if loaded && blocks.isEmpty {
-                    Text("没读到讲稿").foregroundStyle(.secondary).padding(Theme.Space.l)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if loaded && blocks.isEmpty {
+                        Text("没读到讲稿").foregroundStyle(.secondary).padding(Theme.Space.l)
+                    }
+                    if follow && loaded && !blocks.isEmpty { followHint }
+                    let now = speaking   // 每 0.5 秒刷新，只算一次
+                    LazyVStack(alignment: .leading, spacing: Theme.Space.m) {
+                        ForEach(blocks) { b in
+                            block(b)
+                                .padding(.leading, now == b.id ? Theme.Space.s : 0)
+                                .overlay(alignment: .leading) {
+                                    if now == b.id {
+                                        Capsule().fill(Color.accentColor).frame(width: 3)
+                                    }
+                                }
+                                .background(now == b.id ? Color.accentColor.opacity(0.08) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 6))
+                                .animation(.easeInOut(duration: 0.25), value: now == b.id)
+                                .id(b.id)
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .padding(Theme.Space.l)
                 }
-                LazyVStack(alignment: .leading, spacing: Theme.Space.m) {
-                    ForEach(blocks) { b in
-                        block(b).id(b.id)
+                .scrollPosition(id: $top, anchor: .top)
+                .onScrollPhaseChange { _, phase in
+                    if follow && phase == .interacting { detached = true }
+                }
+                .overlay(alignment: .bottom) {
+                    if follow && detached && speaking != nil {
+                        Button {
+                            detached = false
+                            scroll(proxy, to: speaking)
+                        } label: {
+                            Label("回到正在念的", systemImage: "arrow.down.to.line")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, Theme.Space.m)
+                                .padding(.vertical, Theme.Space.s)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .clipShape(Capsule())
+                        .padding(.bottom, Theme.Space.l)
                     }
                 }
-                .scrollTargetLayout()
-                .padding(Theme.Space.l)
+                .onChange(of: speaking) { _, id in
+                    if !detached { scroll(proxy, to: id) }
+                }
+                .onChange(of: follow) { _, on in
+                    detached = false
+                    if on { scroll(proxy, to: speaking) }
+                }
             }
-            .scrollPosition(id: $top, anchor: .top)
             .navigationTitle("讲稿")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    // 新系统的工具栏会把 Label 只画成图标，这里直接写字，开关状态看按钮是不是填了颜色
+                    Toggle(isOn: $follow) { Text(follow ? "跟随中" : "跟随") }
+                        .toggleStyle(.button)
+                        .accessibilityHint("打开后，正在念的那段会标出来并自动滚到眼前")
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
         }
         .task { await load() }
         .onChange(of: top) { _, t in save(t) }
+        .onChange(of: podcast.duration) { _, _ in recomputeCues() }
+    }
+
+    /// 跟随打开时顶上的一行说明：这集没在放 / 位置是估算的
+    @ViewBuilder
+    private var followHint: some View {
+        let text: String? = !isThisEpisode ? "跟随已打开：开始放这一集后，会跟着念到的地方走。"
+            : exact ? nil : "这一集没有逐段的时间，位置按字数估算，可能差几秒。"
+        if let text {
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.Space.l)
+                .padding(.top, Theme.Space.s)
+        }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to id: Int?) {
+        guard let id else { return }
+        withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(id, anchor: UnitPoint(x: 0, y: 0.3)) }
     }
 
     @ViewBuilder
@@ -533,12 +616,22 @@ struct PodcastNotesSheet: View {
         let saved = (UserDefaults.standard.dictionary(forKey: Self.positionKey) as? [String: Int])?[episode.id]
         loaded = true
         // 讲稿改短了、记的那段已经没有了，就从头看
-        if let saved, saved > 0, saved < blocks.count {
+        // 跟随打开、这集正在放：直接跟到正在念的地方，不先跳回上次看到的段
+        if let saved, saved > 0, saved < blocks.count, !(follow && isThisEpisode) {
             try? await Task.sleep(for: .milliseconds(50))
             top = saved
         }
         chapters = podcast.current?.id == episode.id && !podcast.chapters.isEmpty
             ? podcast.chapters : await PodcastModel.chapters(of: episode.fileURL)
+        recomputeCues()
+    }
+
+    /// 每段的开始时间；估算要用总时长，所以时长读到以后再算一次
+    private func recomputeCues() {
+        let duration = isThisEpisode && podcast.duration > 0 ? podcast.duration : (episode.duration ?? 0)
+        let r = PodcastNotes.cues(blocks: blocks, timing: PodcastTiming.load(episode.timingURL), chapters: chapters, duration: duration)
+        cues = r.cues
+        exact = r.exact
     }
 
     private func save(_ t: Int?) {

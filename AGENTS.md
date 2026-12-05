@@ -84,6 +84,10 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   播放页显示当前章节、章节列表、上一章 / 下一章（换集按钮下面单独一排；`PodcastChapter.previousStart`：本章放了 3 秒以上先回本章开头）。没有章节的音频照常放。
   讲稿：`PodcastNotes.parse` 去掉 frontmatter、按空行切段，一段一段显示；每集看到第几段存在 UserDefaults（`podcastNotesPosition`），
   下次打开滚回去；和章节同名的小标题能点，点了从那一章开始放。
+  讲稿“跟随”（2026-12-05 加）：讲稿页左上角开关（UserDefaults `podcastNotesFollow`，所有集通用），这集正在放时把正在念的那段标出来（左侧竖条 + 浅底色）、自动滚到屏幕 30% 处；
+  手动拖动后先不跟，底部出“回到正在念的”。每段开始时间来自音频旁边的同名 `.timing.json`（`synth.py` 合成时写，旧音频用 `_工具/timing_from_log.py` 从合成日志补算），
+  `PodcastTiming` 读、`PodcastNotes.cues` 按顺序对上念出来的段（`isSpoken`：普通段落、不算停顿行），段数一样且九成以上核对文字（`timingKey`，和 `synth.py` 同规则取前 20 个字）一致才用；
+  否则 `PodcastNotes.estimate` 按章节开头（准）+ 字数估算，顶部写一句“位置按字数估算”。`PodcastNotes.block(at:in:)` 找当前那段（提前 0.2 秒）。
   进度、倍速、播放模式存在手机 UserDefaults（`podcastProgress` 等），**不写任何同步文件夹里的文件**。界面在 `LifeOSPhone/PhonePodcastView.swift`。
   电脑版只看讲稿（2026-11-08 加）：左栏“插件”里的“讲稿”（`AppModel.Page.podcast`，`LifeOS/UI/PodcastNotesView.swift`），左边节目和每一集（`PodcastLibrary.scan`），
   右边按 `PodcastNotes.parse` 一段一段显示，“目录”跳到 `## ` 小标题，字号可调，“播放音频”交给默认 App 打开。自测 / 快问快答（小标题带这两个词的那节）的答案先藏起来，停顿行“（停 N 秒）”的位置是“看答案”按钮，顶部可勾“显示全部答案”（`PodcastNotes.quizAnswers`）。文件夹默认 `~/Desktop/SharedDocs/讲书`，
