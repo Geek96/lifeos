@@ -1812,6 +1812,11 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
         #expect(FinalsProgress.load(semester: dir).isEmpty)
         try finals.write(to: dir.appendingPathComponent("期末总进度.md"), atomically: true, encoding: .utf8)
         #expect(FinalsProgress.load(semester: dir).count == 2)
+        // `_exports/` 里的优先（手机本来就同步 `_exports/`）
+        let exports = dir.appendingPathComponent("_exports")
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+        try "## 只有一门\n\n| 状态 | 块 |\n|---|---|\n| ☐ | 一块 |\n".write(to: exports.appendingPathComponent("期末总进度.md"), atomically: true, encoding: .utf8)
+        #expect(FinalsProgress.load(semester: dir).count == 1)
     }
 
     @Test func linkMarkerRoundTrips() {

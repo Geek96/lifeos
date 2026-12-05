@@ -95,7 +95,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
 
 ## 读取 CourseOS 的什么
 
-`期末总进度.md`（学期根目录，只有手机专注选择器读）、`courseos.json`（课程是否追踪 + 手填档案）、`.courseos/profiles/*.json`（上课时间/地点）、
+`_exports/期末总进度.md`（只有手机专注选择器读；旧位置学期根目录也认）、`courseos.json`（课程是否追踪 + 手填档案）、`.courseos/profiles/*.json`（上课时间/地点）、
 `_exports/planvault-time-sensitive.md`（截止、考试、预估工作量、status）、`.courseos/projects/*.json`（追踪中的子任务）。
 
 `lifeos.json` 的 `courseos.semester` 支持相对路径（`LifeConfig.CourseOSLink.resolvedSemesterURL(vault:)`，
@@ -109,7 +109,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   - 专注：`FocusStore.append` 往 `健康/专注/当天.md` 追加一行（只有手机写这个文件夹）。界面 `PhoneFocusView.swift`（底栏“专注”），
     状态 `FocusModel.swift`：时长 = 预设 25/45/60/90 分钟 + 拨盘（`MinuteDial`，5–180 分钟、每格 5 分钟，一圈 180；沿圆环拖或点 − / +）或正计时；
     “做什么”可以自己写，或从选择器选（`LifeOSPhone/FocusPicker.swift` 的 `FocusPickerSheet`，2026-12-05 专注升级第一期）：分组、可搜索，来源是今天的事项、最近用过的、
-    期末总进度的块（`LifeOSCore/FocusSources.swift` 的 `FinalsProgress`：只读学期目录下的 `期末总进度.md`，每个 `## ` 小节里第一列是 ☐ / ◐ / ☑ 的表，☑ 排最后；`PhoneModel.finals`）、
+    期末总进度的块（`LifeOSCore/FocusSources.swift` 的 `FinalsProgress`：只读学期目录 `_exports/期末总进度.md`（没有再读根目录下的），每个 `## ` 小节里第一列是 ☐ / ◐ / ☑ 的表，☑ 排最后；`PhoneModel.finals`）、
     远景项目没勾的步骤（`VisionSnapshot.openSteps`）。选了期末 / 远景的，`FocusModel.link`（`FocusLink`）记着来源，自己把“做什么”改成别的就清掉；
     结束页多一个“这块怎么样了”（没动 / 做了一部分 / 做完了，可以不选）。来源和状态写进专注记录那一行“备注”格末尾的标记 `〔期末：课 › 块：做完了〕`
     （`FocusLink.marker` / `split`，读的时候从备注里拆出来，旧行照常读；格式见 RULES 第 14 版）——**App 不改期末总进度、不勾远景步骤**，由 agent 之后据此更新；切到别的 App 超过 15 秒记一次离开，
@@ -136,7 +136,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   `PhoneModel` 的日历算法要和 `AppModel` 保持一致（`occurrences` / `loads` / `upcoming`）。
 - 第一次打开在“文件”里选同步过来的文件夹：选 vault 本身或它的上级（往下找三层有 `lifeos.json` 或 `.lifeos/` 的文件夹）。
   `lifeos.json` 里的 CourseOS 是相对路径（`../GT-semseters/2026Fall`），所以要读课程就得选 vault 的上级，
-  Möbius 里也要同步学期目录的 `courseos.json`、`_exports/`、`.courseos/`；专注选择器的“期末”还要学期根下的 `期末总进度.md`。选的文件夹存成 bookmark。
+  Möbius 里也要同步学期目录的 `courseos.json`、`_exports/`、`.courseos/`（专注选择器的“期末”读的 `期末总进度.md` 就放在 `_exports/` 里，不用另加）。选的文件夹存成 bookmark。
 - 没有文件监听（`VaultWatcher` 只有 macOS 有），回到前台和下拉时重新读。
 - 现在五页：今天（多了“今天练什么”）、日历（月历 + 这天 / 这周）、专注、营养（健康插件）、听（听插件）。营养页顶部分段 记录 / 食谱 / 购物清单（和电脑版营养页的分页对应，备餐只在电脑上）：
   记录 = 某天对目标 + 吃了什么 + 7 天热量柱；食谱（`PhoneRecipeViews.swift`）按顿分组，点进去看每份营养、材料和在哪买、做法、备注；

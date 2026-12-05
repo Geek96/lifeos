@@ -122,10 +122,17 @@ public struct FinalsCourse: Equatable, Sendable, Identifiable {
 public enum FinalsProgress {
     public static let fileName = "期末总进度.md"
 
-    /// 读学期目录下的 `期末总进度.md`；没有这个文件（或没同步到手机）返回空
+    /// 先读学期目录 `_exports/期末总进度.md`（手机本来就同步 `_exports/`），没有再读学期根目录下的；都没有返回空
     public static func load(semester: URL) -> [FinalsCourse] {
-        guard let text = try? String(contentsOf: semester.appendingPathComponent(fileName), encoding: .utf8) else { return [] }
-        return parse(text)
+        for url in candidates(semester: semester) {
+            if let text = try? String(contentsOf: url, encoding: .utf8) { return parse(text) }
+        }
+        return []
+    }
+
+    static func candidates(semester: URL) -> [URL] {
+        [semester.appendingPathComponent("_exports").appendingPathComponent(fileName),
+         semester.appendingPathComponent(fileName)]
     }
 
     /// 每个 `## ` 小节里第一列是状态（☐ / ◐ / ☑）的表格；“总览”这类没有状态列的小节跳过
