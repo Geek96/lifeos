@@ -27,6 +27,8 @@ final class PhoneModel {
     var vision = VisionSnapshot.empty
     /// 专注记录（`健康/专注/`），旧的在前
     var focus: [FocusSession] = []
+    /// CourseOS 学期目录下的 `期末总进度.md`（只读，专注选“做什么”用）；没有或没同步就是空
+    var finals: [FinalsCourse] = []
     /// 收藏：卡池、积分、抽到的卡（手机只看，抽卡在电脑上）
     var cards = CardsSnapshot.empty
     var lastLoad: Date?
@@ -119,6 +121,7 @@ final class PhoneModel {
         vision = config.plugins.vision ? VisionStore(vault: root).load(calendar: calendar) : .empty
         focus = FocusStore(vault: root).load(calendar: calendar)
         cards = config.plugins.cards ? CardsStore(vault: root).load(calendar: calendar) : .empty
+        finals = config.courseos.resolvedSemesterURL(vault: root).map { FinalsProgress.load(semester: $0) } ?? []
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {
             do {
                 snapshot = try CourseOSBridge.load(semester: semesterURL, calendar: calendar)

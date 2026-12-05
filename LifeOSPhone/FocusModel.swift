@@ -17,10 +17,15 @@ final class FocusModel {
 
     static let stateKey = "focusRunning"
     static let presets: [Int] = [25, 45, 60, 90]
+    /// 拨盘能拨的范围（分钟），每格 5 分钟
+    static let dialRange = 5...180
+    static let dialStep = 5
     static let notificationID = "lifeos-focus"
 
     private(set) var phase: Phase = .idle
     var label = ""
+    /// 从期末总进度 / 远景项目里选的来源；`label` 被改成别的就清掉（见 `PhoneFocusView`）
+    var link: FocusLink?
     /// 这次选的分钟数；0 = 正计时
     var plannedMinutes = 25
     var restMinutes = 5
@@ -78,8 +83,10 @@ final class FocusModel {
         FocusLog.add("结束专注，离开 \(leaves) 次")
         let stop = min(now, end ?? now)
         let minutes = max(stop.timeIntervalSince(start) - leaveSeconds, 0) / 60
+        var source = link
+        source?.progress = nil
         pending = FocusSession(start: start, end: stop, minutes: minutes, label: label.trimmingCharacters(in: .whitespaces),
-                               leaves: leaves, leaveMinutes: leaveSeconds / 60)
+                               leaves: leaves, leaveMinutes: leaveSeconds / 60, link: source)
         phase = .idle
         AudioCue.cancel(Self.notificationID)
         AudioCue.shared.release("focus")
@@ -162,13 +169,14 @@ final class FocusModel {
         var end: Date?
         var restEnd: Date?
         var label: String
+        var link: FocusLink?
         var planned: Int
         var leaves: Int
         var leaveSeconds: Double
     }
 
     private func save() {
-        var s = Saved(label: label, planned: plannedMinutes, leaves: leaves, leaveSeconds: leaveSeconds)
+        var s = Saved(label: label, link: link, planned: plannedMinutes, leaves: leaves, leaveSeconds: leaveSeconds)
         switch phase {
         case .idle: break
         case .focusing(let start, let end): s.start = start; s.end = end
@@ -181,6 +189,7 @@ final class FocusModel {
         guard let data = UserDefaults.standard.data(forKey: Self.stateKey),
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         label = s.label
+        link = s.link
         plannedMinutes = s.planned
         leaves = s.leaves
         leaveSeconds = s.leaveSeconds

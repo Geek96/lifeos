@@ -1761,3 +1761,115 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
         #expect(!a.isAway)
     }
 }
+
+@Suite struct FocusSourceTests {
+    private let finals = """
+    ---
+    type: finals-progress
+    ---
+    # 期末总进度（12/5 → 12/16）
+
+    ## 总览
+
+    | 考试 | 时间 | 已完成 | 估计总量 | 进度 |
+    |---|---|---|---|---|
+    | CS 1331 | 12/11 | 0 / 9.5 h | 6 块 | 0% |
+
+    ## CS 1331（12/11 11:20）
+    详细日程：[[x|y]]
+
+    | 状态 | 块 | 估计 | 用哪页 |
+    |---|---|---|---|
+    | ☐ | 补课讲义 Part A（链表 / 栈） | 1.5 h | 01 补课讲义 |
+    | ☑ | 手写代码练习 10 题 | 2 h | 手写代码练习 |
+    | ◐ | 限时模拟卷 + 订正 | 2 h | 限时模拟卷 |
+
+    ## MATH 3406（12/11 14:40）
+
+    | 状态 | 题型 | 估计 |
+    |---|---|---|
+    | ☑ | 第 11 型 内积恒等式 / 不等式 | 0.75 h |
+    | ◐ | 第 12 型 标准正交基、Parseval / Bessel | 0.75 h |
+
+    ## 完成记录
+    - 2026-12-05 14:02 · 3406 第 15 型 ☑ · 一句话
+    """
+
+    @Test func parsesFinalsProgressWithDoneLast() {
+        let courses = FinalsProgress.parse(finals)
+        #expect(courses.map(\.name) == ["CS 1331", "MATH 3406"])
+        #expect(courses[0].blocks.map(\.name) == ["补课讲义 Part A（链表 / 栈）", "限时模拟卷 + 订正", "手写代码练习 10 题"])
+        #expect(courses[0].blocks.map(\.status) == [.todo, .partial, .done])
+        #expect(courses[0].blocks[0].estimate == "1.5 h")
+        #expect(courses[1].blocks.first?.name == "第 12 型 标准正交基、Parseval / Bessel")
+        #expect(courses[1].blocks.last?.status == .done)
+        #expect(FinalsProgress.parse("# 没有表\n\n## 课\n文字").isEmpty)
+    }
+
+    @Test func loadsFinalsFromSemesterFolderOrEmpty() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("finals-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        #expect(FinalsProgress.load(semester: dir).isEmpty)
+        try finals.write(to: dir.appendingPathComponent("期末总进度.md"), atomically: true, encoding: .utf8)
+        #expect(FinalsProgress.load(semester: dir).count == 2)
+    }
+
+    @Test func linkMarkerRoundTrips() {
+        let a = FocusLink(kind: .finals, group: "MATH 3406", item: "第 12 型 标准正交基、Parseval / Bessel", progress: .partial)
+        #expect(a.marker == "〔期末：MATH 3406 › 第 12 型 标准正交基、Parseval / Bessel：做了一部分〕")
+        #expect(FocusLink.split(note: "卡在 Bessel " + a.marker) == ("卡在 Bessel", a))
+        let b = FocusLink(kind: .project, group: "LifeOS 全面升级", item: "做〔选择器〕：先 › 后")
+        #expect(b.item == "做[选择器]：先 > 后")
+        #expect(FocusLink.split(note: b.marker) == ("", b))
+        // 不是标记的原样留着
+        #expect(FocusLink.split(note: "看了〔某书〕").link == nil)
+        #expect(FocusLink.split(note: "看了〔某书〕").note == "看了〔某书〕")
+        #expect(FocusLink.split(note: "〔期末：没有分隔〕").link == nil)
+        // 步骤原文以“：做完了”结尾、又没选状态：不能被当成状态
+        let c = FocusLink(kind: .project, group: "P", item: "先问清楚：做完了")
+        #expect(FocusLink.split(note: c.marker).link == c)
+        #expect(FocusLink.split(note: c.marker).link?.progress == nil)
+        // 名字里有标记符号：选择器给的 label 就是 link.label
+        let d = FocusLink(kind: .finals, group: "A›B", item: "x|y")
+        #expect(d.label == "A>B：x／y")
+    }
+
+    @Test func focusRowsCarryLinkAndOldRowsStillRead() throws {
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("lifeos-test-\(UUID().uuidString)")
+        let store = FocusStore(vault: vault)
+        let link = FocusLink(kind: .finals, group: "CS 1331", item: "限时模拟卷 + 订正", progress: .done)
+        try store.append(FocusSession(start: d("2026-12-05 20:00"), end: d("2026-12-05 20:45"), minutes: 45,
+                                      label: link.label, note: "错 2 | 题", link: link), calendar: cal)
+        try store.append(FocusSession(start: d("2026-12-05 21:00"), end: d("2026-12-05 21:25"), minutes: 25,
+                                      label: "随便", link: FocusLink(kind: .project, group: "LifeOS", item: "第一步")), calendar: cal)
+        // 旧格式的行（没有标记）
+        let url = store.url(d("2026-12-05"), calendar: cal)
+        var text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.contains("| 错 2 ／ 题 〔期末：CS 1331 › 限时模拟卷 + 订正：做完了〕 |"))
+        text += "| 22:00 | 22:30 | 30 | 旧的一行 |  | 写完了 |\n"
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        let all = store.load(calendar: cal)
+        #expect(all.count == 3)
+        #expect(all[0].link == link && all[0].note == "错 2 ／ 题")
+        #expect(all[1].link?.kind == .project && all[1].link?.progress == nil && all[1].note.isEmpty)
+        #expect(all[2].link == nil && all[2].note == "写完了")
+    }
+
+    @Test func openStepsSkipClosedAndDone() {
+        let text = """
+        ---
+        type: project
+        title: P
+        ---
+        ## 步骤
+        - [x] 做完的
+        - [ ] 没做的 · 2026-12-10
+        """
+        let open = VisionProject.parse(text: text, fileURL: file, calendar: cal)!
+        var closed = open
+        closed.status = "做完了"
+        let snap = VisionSnapshot(visions: [], projects: [open, closed], ideas: [])
+        #expect(snap.openSteps.count == 1)
+        #expect(snap.openSteps[0].steps.map(\.text) == ["没做的"])
+    }
+}

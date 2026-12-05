@@ -62,8 +62,11 @@ public struct FocusSession: Equatable, Sendable, Identifiable {
     public var leaves: Int
     public var leaveMinutes: Double
     public var note: String
+    /// 联动的来源（期末总进度的一块 / 远景项目的一步）和“这块怎么样了”；写在“备注”一格末尾（见 `FocusLink`）
+    public var link: FocusLink?
 
-    public init(start: Date, end: Date, minutes: Double, label: String, leaves: Int = 0, leaveMinutes: Double = 0, note: String = "") {
+    public init(start: Date, end: Date, minutes: Double, label: String, leaves: Int = 0, leaveMinutes: Double = 0, note: String = "",
+                link: FocusLink? = nil) {
         self.start = start
         self.end = end
         self.minutes = minutes
@@ -71,6 +74,7 @@ public struct FocusSession: Equatable, Sendable, Identifiable {
         self.leaves = leaves
         self.leaveMinutes = leaveMinutes
         self.note = note
+        self.link = link
     }
 }
 
@@ -108,9 +112,10 @@ public struct FocusStore: Sendable {
             let minutes = HealthStore.number(cell(idx("分钟"))) ?? end.timeIntervalSince(start) / 60
             let leave = cell(idx("离开"))
             let nums = leave.components(separatedBy: CharacterSet(charactersIn: "0123456789.").inverted).compactMap(Double.init)
+            let (note, link) = FocusLink.split(note: cell(idx("备注")))
             return FocusSession(start: start, end: end, minutes: minutes, label: cell(idx("做什么")),
                                 leaves: nums.first.map { Int($0) } ?? 0, leaveMinutes: nums.count > 1 ? nums[1] : 0,
-                                note: cell(idx("备注")))
+                                note: note, link: link)
         }
     }
 
@@ -123,7 +128,7 @@ public struct FocusStore: Sendable {
         func clean(_ t: String) -> String {
             t.replacingOccurrences(of: "|", with: "／").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         }
-        return "| \(f.string(from: s.start)) | \(f.string(from: s.end)) | \(Int(s.minutes.rounded())) | \(clean(s.label)) | \(leave) | \(clean(s.note)) |"
+        return "| \(f.string(from: s.start)) | \(f.string(from: s.end)) | \(Int(s.minutes.rounded())) | \(clean(s.label)) | \(leave) | \(clean(FocusLink.join(note: clean(s.note), link: s.link))) |"
     }
 
     /// 在开始那天的文件末尾追加一行；没有文件就新建

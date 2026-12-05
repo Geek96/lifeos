@@ -27,10 +27,22 @@ struct PhoneFocusView: View {
             .safeAreaInset(edge: .bottom) { PhoneNoticeBanner() }
             .sheet(item: $focus.pending) { s in FocusDoneSheet(session: s) }
             #if DEBUG
-            // 调试：`-debugFocus run` 启动时开始一段；`-debugFocus done` 开始后马上结束，打开“专注结束”
+            // 调试：`-debugFocus run` 启动时开始一段；`-debugFocus done` 开始后马上结束，打开“专注结束”（`sheet`：不开始，直接打开）；`-debugFocusPicker 1` 打开“做什么”选择器
             .task {
                 guard let mode = UserDefaults.standard.string(forKey: "debugFocus"), focus.phase == .idle else { return }
-                focus.label = "线代：HW8"
+                // 有期末总进度就联动第一块，方便看“这块怎么样了”
+                if let c = model.finals.first, let b = c.blocks.first {
+                    focus.link = FocusLink(kind: .finals, group: c.name, item: b.name)
+                    focus.label = focus.link!.label
+                } else {
+                    focus.label = "线代：HW8"
+                }
+                if mode == "sheet" {
+                    // 不真的开始（不弹通知授权），直接打开“专注结束”
+                    focus.pending = FocusSession(start: Date().addingTimeInterval(-20 * 60), end: Date(), minutes: 20,
+                                                 label: focus.label, link: focus.link)
+                    return
+                }
                 focus.start(now: Date().addingTimeInterval(-20 * 60))
                 if mode == "done" { focus.finish() }
             }
@@ -60,25 +72,44 @@ private struct FocusLogSection: View {
 
 /// 选做什么、多久
 private struct FocusSetup: View {
-    @Environment(PhoneModel.self) private var model
     @Environment(FocusModel.self) private var focus
+    @State private var picking = false
 
     var body: some View {
         @Bindable var focus = focus
         Section("做什么") {
             TextField("比如：线代 HW8（可以不写）", text: $focus.label)
-            if !suggestions.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Theme.Space.s) {
-                        ForEach(suggestions, id: \.self) { s in
-                            Button(s) { focus.label = s }
-                                .buttonStyle(.bordered)
-                                .tint(focus.label == s ? Color.accentColor : .secondary)
-                                .font(.callout)
-                        }
+                // 自己把“做什么”改成别的了，就不再算那一块
+                .onChange(of: focus.label) { _, new in
+                    if let link = focus.link, new.trimmingCharacters(in: .whitespaces) != link.label { focus.link = nil }
+                }
+                #if DEBUG
+                .task { if UserDefaults.standard.bool(forKey: "debugFocusPicker") { picking = true } }
+                #endif
+                .sheet(isPresented: $picking) {
+                    FocusPickerSheet { label, link in
+                        focus.label = label
+                        focus.link = link
                     }
                 }
-                .listRowInsets(EdgeInsets(top: Theme.Space.s, leading: Theme.Space.l, bottom: Theme.Space.s, trailing: Theme.Space.l))
+            Button {
+                picking = true
+            } label: {
+                HStack {
+                    Label("从今天、期末、远景里选", systemImage: "list.bullet")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+            if let link = focus.link {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(link.kind.rawValue) · \(link.group)")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("不联动") { focus.link = nil }
+                        .font(.caption).buttonStyle(.borderless)
+                }
+                .accessibilityElement(children: .combine)
             }
         }
         Section("多久") {
@@ -87,6 +118,10 @@ private struct FocusSetup: View {
                 Text("正计时").tag(0)
             }
             .pickerStyle(.segmented)
+            if focus.plannedMinutes > 0 {
+                MinuteDial(minutes: $focus.plannedMinutes)
+                    .listRowInsets(EdgeInsets(top: Theme.Space.l, leading: 0, bottom: Theme.Space.l, trailing: 0))
+            }
             Stepper("结束后休息 \(focus.restMinutes) 分钟", value: $focus.restMinutes, in: 0...30)
         }
         Section {
@@ -100,17 +135,6 @@ private struct FocusSetup: View {
         } footer: {
             Text("不会锁住别的 App。中途切出去超过 15 秒记一次“离开”，锁屏不算。到点在耳机里说一声。")
         }
-    }
-
-    /// 今天的时间窗、带时间的安排（课除外），再加最近用过的
-    private var suggestions: [String] {
-        let range = model.dayRange(model.clock)
-        let today = model.occurrences(in: range)
-            .filter { $0.style != .classSession && !$0.done }
-            .map(\.title)
-        let recent = model.focus.suffix(30).reversed().map(\.label).filter { !$0.isEmpty }
-        var seen = Set<String>()
-        return (today + recent).filter { seen.insert($0).inserted }.prefix(12).map { $0 }
     }
 }
 
@@ -204,7 +228,26 @@ private struct FocusDoneSheet: View {
                         LabeledContent("离开", value: "\(session.leaves) 次，\(Int(session.leaveMinutes.rounded())) 分钟")
                     }
                 }
-                Section("做什么") { TextField("做什么", text: $session.label) }
+                Section("做什么") {
+                    TextField("做什么", text: $session.label)
+                        // 结束页把“做什么”改成别的，也不再算那一块
+                        .onChange(of: session.label) { _, new in
+                            if let link = session.link, new.trimmingCharacters(in: .whitespaces) != link.label { session.link = nil }
+                        }
+                }
+                if let link = session.link {
+                    Section {
+                        Picker("这块怎么样了", selection: progress) {
+                            Text("不说").tag(FocusLink.Progress?.none)
+                            ForEach(FocusLink.Progress.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                        }
+                        .pickerStyle(.segmented)
+                    } header: {
+                        Text("这块怎么样了")
+                    } footer: {
+                        Text("\(link.kind.rawValue) · \(link.group) › \(link.item)。只记在专注记录里，之后让 agent 据此更新\(link.kind == .finals ? "期末总进度" : "项目步骤")。")
+                    }
+                }
                 Section("做了什么（可以不写）") {
                     TextField("比如：写完 5B 最后一题", text: $session.note, axis: .vertical).lineLimit(2...5)
                 }
@@ -223,6 +266,10 @@ private struct FocusDoneSheet: View {
             }
         }
         .interactiveDismissDisabled()
+    }
+
+    private var progress: Binding<FocusLink.Progress?> {
+        Binding(get: { session.link?.progress }, set: { session.link?.progress = $0 })
     }
 
     private func save(rest: Bool) {
@@ -252,7 +299,7 @@ private struct FocusToday: View {
                         Text("\(Int(s.minutes.rounded())) 分钟").monospacedDigit().foregroundStyle(.secondary)
                     }
                     let sub = ["\(Fmt.string(s.start, "H:mm"))–\(Fmt.string(s.end, "H:mm"))",
-                               s.leaves > 0 ? "离开 \(s.leaves) 次" : "", s.note].filter { !$0.isEmpty }.joined(separator: " · ")
+                               s.leaves > 0 ? "离开 \(s.leaves) 次" : "", s.link?.progress?.rawValue ?? "", s.note].filter { !$0.isEmpty }.joined(separator: " · ")
                     Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 .accessibilityElement(children: .combine)

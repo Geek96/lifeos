@@ -1,0 +1,241 @@
+import SwiftUI
+import LifeOSCore
+
+/// 专注“做什么”的选择器：分组、可搜索。来源：今天的事项、最近用过的、期末总进度的块、远景项目没勾的步骤。
+/// 选了期末 / 远景的，专注结束时会问“这块怎么样了”，只记在专注记录里（App 不改期末总进度、不勾项目步骤）。
+struct FocusPickerSheet: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let onPick: (String, FocusLink?) -> Void
+    @State private var query = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                let today = filtered(todayTitles.map { Choice(label: $0, link: nil) })
+                if !today.isEmpty {
+                    Section("今天的事项") { ForEach(today) { row($0) } }
+                }
+                let recent = filtered(recentChoices)
+                if !recent.isEmpty {
+                    Section("最近用过") { ForEach(recent) { row($0) } }
+                }
+                ForEach(model.finals) { course in
+                    let blocks = course.blocks.filter { matches($0.name, course.name) }
+                    if !blocks.isEmpty {
+                        Section("期末 · \(course.name)") {
+                            ForEach(blocks) { b in
+                                row(linked(FocusLink(kind: .finals, group: course.name, item: b.name),
+                                           title: b.name, status: b.status, detail: b.estimate))
+                            }
+                        }
+                    }
+                }
+                ForEach(model.vision.openSteps, id: \.project.id) { entry in
+                    let steps = entry.steps.filter { matches($0.text, entry.project.title) }
+                    if !steps.isEmpty {
+                        Section("远景 · \(entry.project.title)") {
+                            ForEach(steps) { st in
+                                row(linked(FocusLink(kind: .project, group: entry.project.title, item: st.text),
+                                           title: st.text, detail: st.date.map { Fmt.string($0, "M/d") } ?? ""))
+                            }
+                        }
+                    }
+                }
+                if isEmpty {
+                    Text(query.isEmpty ? "没有可选的。可以直接在上面写做什么。" : "没找到“\(query)”。")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索事项、课、题型、项目")
+            #if DEBUG
+            // 调试：`-debugFocusQuery <文字>` 打开时先搜这个
+            .task { if let q = UserDefaults.standard.string(forKey: "debugFocusQuery") { query = q } }
+            #endif
+            .navigationTitle("做什么")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            }
+        }
+    }
+
+    // MARK: - 一行
+
+    struct Choice: Identifiable {
+        var id: String { (link?.marker ?? "") + "#" + label }
+        var label: String
+        var link: FocusLink?
+        /// 行里显示的字（期末 / 远景只显示块名或步骤，组名在小节标题上）
+        var title: String?
+        var status: FinalsBlock.Status?
+        var detail: String = ""
+    }
+
+    // 有来源的一律用 `link.label`，和设置页 onChange 比较的是同一个字符串，选完不会被清掉
+    private func linked(_ link: FocusLink, title: String, status: FinalsBlock.Status? = nil, detail: String = "") -> Choice {
+        Choice(label: link.label, link: link, title: title, status: status, detail: detail)
+    }
+
+    private func row(_ c: Choice) -> some View {
+        Button {
+            onPick(c.label, c.link)
+            dismiss()
+        } label: {
+            HStack(spacing: Theme.Space.s) {
+                if let s = c.status {
+                    Text(s.rawValue).foregroundStyle(s == .done ? .secondary : .primary)
+                        .accessibilityLabel(statusName(s))
+                }
+                Text(c.title ?? c.label)
+                    .foregroundStyle(c.status == .done ? .secondary : .primary)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if !c.detail.isEmpty {
+                    Text(c.detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+        }
+        .tint(.primary)
+    }
+
+    private func statusName(_ s: FinalsBlock.Status) -> String {
+        switch s {
+        case .todo: "没做"
+        case .partial: "做了一半"
+        case .done: "做完了"
+        }
+    }
+
+    // MARK: - 来源
+
+    /// 今天的时间窗、带时间的安排（课除外）
+    private var todayTitles: [String] {
+        var seen = Set<String>()
+        return model.occurrences(in: model.dayRange(model.clock))
+            .filter { $0.style != .classSession && !$0.done }
+            .map(\.title)
+            .filter { seen.insert($0).inserted }
+    }
+
+    /// 最近用过的“做什么”（新的在前，去重，最多 12 个）；当时联动过的，接着带上来源
+    private var recentChoices: [Choice] {
+        var seen = Set<String>()
+        return model.focus.reversed()
+            .filter { !$0.label.isEmpty && seen.insert($0.label).inserted }
+            .prefix(12)
+            .map { s in
+                var link = s.link
+                link?.progress = nil
+                return Choice(label: s.label, link: link)
+            }
+    }
+
+    private func matches(_ texts: String...) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return true }
+        return texts.contains { $0.localizedStandardContains(q) }
+    }
+
+    private func filtered(_ cs: [Choice]) -> [Choice] { cs.filter { matches($0.label) } }
+
+    private var isEmpty: Bool {
+        filtered(todayTitles.map { Choice(label: $0) }).isEmpty && filtered(recentChoices).isEmpty
+            && !model.finals.contains { c in c.blocks.contains { matches($0.name, c.name) } }
+            && !model.vision.openSteps.contains { e in e.steps.contains { matches($0.text, e.project.title) } }
+    }
+}
+
+/// 拨盘：一圈 = `FocusModel.dialRange` 的上限（180 分钟），每格 5 分钟；沿圆环拖，或点中间的 − / + 调。
+/// 旋过 0 点不会绕回去（拨到头就停在头上）。
+struct MinuteDial: View {
+    @Binding var minutes: Int
+    private let range = FocusModel.dialRange
+    private let step = FocusModel.dialStep
+    private let size: CGFloat = 220
+    private let line: CGFloat = 14
+
+    var body: some View {
+        let frac = Double(minutes) / Double(range.upperBound)
+        ZStack {
+            Circle().stroke(Color.accentColor.opacity(0.15), lineWidth: line)
+            // 每 15 分钟一个刻度
+            ForEach(0..<(range.upperBound / 15), id: \.self) { i in
+                Capsule().fill(Color.secondary.opacity(i % 4 == 0 ? 0.6 : 0.3))
+                    .frame(width: 2, height: i % 4 == 0 ? 10 : 6)
+                    .offset(y: -(size / 2 - line - 10))
+                    .rotationEffect(.degrees(Double(i) / Double(range.upperBound / 15) * 360))
+            }
+            Circle().trim(from: 0, to: frac)
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Circle().fill(Color.white).frame(width: line + 12, height: line + 12)
+                .shadow(radius: 2)
+                .overlay(Circle().stroke(Color.accentColor, lineWidth: 2))
+                .offset(y: -size / 2)
+                .rotationEffect(.degrees(frac * 360))
+            VStack(spacing: 2) {
+                Text("\(minutes)").font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
+                Text("分钟").font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: Theme.Space.l) {
+                    Button { adjust(-step) } label: { Image(systemName: "minus.circle") }
+                        .disabled(minutes <= range.lowerBound)
+                        .accessibilityLabel("少 5 分钟")
+                    Button { adjust(step) } label: { Image(systemName: "plus.circle") }
+                        .disabled(minutes >= range.upperBound)
+                        .accessibilityLabel("多 5 分钟")
+                }
+                .font(.title2)
+                .buttonStyle(.borderless)
+                .padding(.top, 4)
+            }
+        }
+        .frame(width: size, height: size)
+        .padding(line)
+        .contentShape(Circle())
+        // 起点落在圆环带上才算拨；从别处开始的拖动（比如滑列表）不改分钟
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { v in
+            if onRing(v.startLocation) { drag(v.location) }
+        })
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("专注时长")
+        .accessibilityValue("\(minutes) 分钟")
+        .accessibilityAdjustableAction { dir in
+            switch dir {
+            case .increment: adjust(step)
+            case .decrement: adjust(-step)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func adjust(_ delta: Int) {
+        minutes = min(max(minutes + delta, range.lowerBound), range.upperBound)
+    }
+
+    /// 手指位置 → 角度 → 分钟（取整到 5）。跨过 12 点那一下不绕圈：从快满拨过头就停在最大，从很小往回拨就停在最小。
+    private var center: CGPoint { CGPoint(x: (size + 2 * line) / 2, y: (size + 2 * line) / 2) }
+
+    /// 圆环带（中间的数字和 − / + 不算，圆外太远也不算）
+    private func onRing(_ p: CGPoint) -> Bool {
+        let d = hypot(p.x - center.x, p.y - center.y)
+        return d > size / 2 - 45 && d < size / 2 + line + 20
+    }
+
+    private func drag(_ p: CGPoint) {
+        let dx = p.x - center.x, dy = p.y - center.y
+        guard dx * dx + dy * dy > 40 * 40 else { return }    // 手指滑到圆心附近时角度乱跳，不更新
+        var angle = atan2(dx, -dy) * 180 / .pi               // 12 点 = 0，顺时针为正
+        if angle < 0 { angle += 360 }
+        var m = Int((angle / 360 * Double(range.upperBound) / Double(step)).rounded()) * step
+        let quarter = range.upperBound / 4
+        if minutes > range.upperBound - quarter && m < quarter { m = range.upperBound }
+        else if minutes < quarter && m > range.upperBound - quarter { m = range.lowerBound }
+        let clamped = min(max(m, range.lowerBound), range.upperBound)
+        if clamped != minutes {
+            minutes = clamped
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+}
