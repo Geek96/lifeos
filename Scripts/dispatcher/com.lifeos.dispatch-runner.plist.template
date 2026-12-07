@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 模板：install.sh 把 __APP__、__HOME__、__VAULT__ 换成真实路径后装进 ~/Library/LaunchAgents。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.lifeos.dispatch-runner</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__APP__/bin/lifeos-dispatch</string>
+    <string>/usr/bin/python3</string>
+    <string>-u</string>
+    <string>__APP__/runner.py</string>
+  </array>
+  <!-- 派活/ 有变化就跑一轮；另外每 5 分钟兜底一次 -->
+  <key>WatchPaths</key>
+  <array><string>__VAULT__/派活</string></array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>LimitLoadToSessionType</key><array><string>Aqua</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>__HOME__/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key><string>en_US.UTF-8</string>
+  </dict>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/lifeos-dispatch/launchd.out</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/lifeos-dispatch/launchd.err</string>
+</dict>
+</plist>
