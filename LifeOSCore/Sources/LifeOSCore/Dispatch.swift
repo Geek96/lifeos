@@ -459,7 +459,7 @@ public struct DispatchStore: Sendable {
         return [
             "---",
             "type: agent-task",
-            "title: \(Frontmatter.quote(title))",
+            "title: \"" + title.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"",  // 一律加引号：防 # 截断和 YAML 特殊开头
             "project: \(project)",
             "urgency: \(urgency.rawValue)",
             "budget: \(budget.rawValue)",

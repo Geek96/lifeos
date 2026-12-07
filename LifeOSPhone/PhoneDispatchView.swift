@@ -26,11 +26,24 @@ struct ExecuteSegmentPicker: View {
 
 struct PhoneExecuteView: View {
     @AppStorage("executeSegment") private var segment = ExecuteSegment.focus
+    @Environment(FocusModel.self) private var focus
+
+    /// 专注 / 休息在进行、结束页没处理、或在问“接着专注吗”时，一律显示专注段，
+    /// 否则结束页（挂在 PhoneFocusView 上的 sheet）弹不出来，App 被杀会丢这次专注记录。
+    private var focusNeedsAttention: Bool {
+        focus.phase != .idle || focus.pending != nil || focus.askNext
+    }
 
     var body: some View {
-        switch segment {
-        case .focus: PhoneFocusView()
-        case .dispatch: PhoneDispatchView()
+        Group {
+            if segment == .focus || focusNeedsAttention {
+                PhoneFocusView()
+            } else {
+                PhoneDispatchView()
+            }
+        }
+        .onChange(of: focusNeedsAttention) { _, busy in
+            if busy { segment = .focus }
         }
     }
 }
@@ -434,7 +447,7 @@ private struct ReportMeta: View {
     var body: some View {
         let parts: [String] = [
             report.round.map { "第 \($0) 轮" },
-            report.minutes.map { "用时 \(Int($0)) 分钟" },
+            report.minutes.flatMap { $0.isFinite && abs($0) < 1e7 ? "用时 \(Int($0)) 分钟" : nil },
             report.tokensIn.map { tin in "token \(Self.k(tin)) / \(Self.k(report.tokensOut ?? 0))" },
             report.costUSD.flatMap { $0 > 0 ? String(format: "$%.2f", $0) : nil },
             report.finished.map { "完成于 \(DispatchFmt.when($0))" },
