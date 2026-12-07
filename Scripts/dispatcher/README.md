@@ -1,0 +1,196 @@
+# 派活 runner（第一期）
+
+用户休息时在手机 LifeOS 里派活（写成 vault 里 `派活/*.md`，经 Syncthing 同步到 Mac mini），
+这个 runner 在 Mac mini 上接活：在专门的 git worktree 里调 Claude Code 无头模式（`claude -p`）干，
+干完把结果写进 `派活/报告/<同名>.md`。用户下次休息看报告、批准或回复，runner 再开下一轮。
+
+**文件格式以 vault 里的 `远景/项目/甘特图提案/第一期规格.md` 为准**（runner 和手机 App 共同遵守，改格式要两边一起改）。
+
+| 文件 | 作用 |
+|---|---|
+| `runner.py` | 接活程序（Python 3 标准库，兼容系统自带 `/usr/bin/python3` 3.9） |
+| `launcher.c` | 给 launchd 用的小启动器，专门拿来授“完全磁盘访问权限”（见下面 TCC 一节） |
+| `com.lifeos.dispatch-runner.plist.template` | LaunchAgent 模板 |
+| `install.sh` / `uninstall.sh` | 装 / 卸 LaunchAgent |
+| `tcc-check.sh` | 实测 launchd 后台能不能读写派活目录 |
+| `tests/` | 单元测试和端到端测试（用假的 claude，不花 token） |
+
+## 它做什么（一轮）
+
+1. 加锁（`~/Library/Application Support/lifeos-dispatch/runner.lock`，`flock`），同时只有一个 runner。
+2. **归档**：活的 `state` 是 `已收` / `取消`、没有 `keep: true`、活文件和报告文件都 7 天没改过 →
+   两个文件一起**移动**到 `~/Desktop/SharedDocs/派活归档/YYYY-MM/`（报告放在其下 `报告/`；月份取活的 `created`）。只移动不删。
+3. **扫描** `派活/*.md`（跳过 `.sync-conflict-` 副本），挑出要干的：
+   - `state` 不是 `取消` / `已收`，并且
+   - 没有报告；或报告 `status: 排队`；或 `## 回复` / `## 批准` 下 `- ` 开头的行数比报告里的 `seen_reply` / `seen_approve` 多（开下一轮）。
+   - 报告是 `失败` / `卡住了` 的**不自动重试**，要用户加一行回复才会再开。
+   - 报告停在 `在做` 说明上次 runner 被中断（关机等），改成 `失败`，不重试。
+4. 排队：急 > 一般 > 不急，再按 `created`。**一次只干 1 个**，干完再看下一个，直到队列空。
+   后面等着的活会先拿到一个 `status: 排队` 的报告。
+5. 开工前检查：找得到 claude、已登录、今天后台累计没到 3 小时；不满足就给活写 `排队` 报告（写明原因），不开跑。
+6. 建 worktree（`~/Desktop/<repo>-wt-dispatch-<短id>`，分支 `dispatch/<短id>`，从 `main` 拉；第二轮起复用报告里记的 worktree）。
+7. 先写报告 `status: 在做`，再调 `claude -p`（提示词从 stdin 进），按预算档位设硬超时：小 20 分钟 / 中 60 / 大 150。
+   每 30 秒看一次活文件，用户改成 `取消` 就停。
+8. 结束写回报告：一句话 / 做了什么 / 需要你批 / 建议下一步，`minutes`、`tokens_in`、`tokens_out`、`cost_usd`。
+   `需要你批` 不是 `- 无` → `等你批`；否则 `有报告`；超时 → `卡住了`；出错 → `失败`。
+
+### 和规格“细则”的对齐
+
+1. `seen_reply` / `seen_approve` 只数 `- ` 开头（顶格）的行，空行不算；`## 批准` 下所有 `- ` 行都算（App 写的是 `- [x] 原文`）。
+2. 每一轮都写“需要你批”标题；没有要批的写 `- 无`。第 1 轮用 `##`，第 2 轮起放在 `## 第 N 轮（MM-dd HH:mm）` 下用 `###`。
+   排队 / 在做时的临时块里也写 `需要你批` + `- 无`，免得 App 取到上一轮已经处理过的批准项。
+3. 提示词要求干活的 agent：同一件事上一轮列过就一字不改照抄原句（App 按原文匹配批准）；runner 把列表统一成 `- ` 开头。
+4. （App 侧）卡住了 / 失败归进“有报告”组——runner 照规格写这两个状态。
+5. 找报告一律按**活的文件名**（`派活/报告/<活文件名>`），不用 title 拼。
+6. 节标题要求顶格 `## `；指令里被 App 加了空格的 ` ## ` 行不会被当成节标题。
+7. 有没有新回复只按行数判断，不看时间。
+8. “留着”会更新修改时间，7 天重新算——runner 只看 mtime，自然符合。
+
+报告控制在约 20 KB：超了截断本轮内容，并写明全文在 Mac 上的路径（`~/Library/Logs/lifeos-dispatch/runs/<id>/report-full.md`）。
+截图、日志不进 vault，只写路径。
+
+## 安全边界（怎么硬性做到）
+
+规格要求“后台只能读文件、在专门 worktree 里改代码 / 跑测试 / 提交到分支、写报告”，其余停下等批。runner 叠了四层：
+
+1. **工作目录**是专门新建的 git worktree；主检出不动。runner 自己写报告，干活的 agent 不碰报告和活文件（权限里禁写 `派活/`）。
+2. **`--disallowedTools`（命令行传，最硬的一层）**：`git push / merge / rebase / pull / fetch / clone / remote / config`、
+   `git branch -D / -d / -f / -m / -M`、`git update-ref`、`git reset --hard`、`git checkout|switch main`、`git clean`、`git rm`、
+   `git worktree remove`、`git -C`、`rm / rmdir / unlink`、`sudo`、`curl / wget / brew / pip install / npm install / npx …`、
+   `ssh / scp / rsync`、`osascript / open / launchctl`、`hermes / gh / mail`、`chmod / chown`、`WebFetch / WebSearch`；
+   Edit / Write 禁写 `派活/`、`事项/`、`.lifeos/`、任何 `.claude/`、仓库 `.git/`。
+3. **`--permission-mode dontAsk`**：没放行的工具一律拒绝（不会卡在问话上）。放行的是：读类工具、worktree 里的 Edit / Write，
+   lifeos 项目额外放行 vault 里的 Edit / Write（文档类的活；上面禁写的目录除外），以及常用的本地 git / 只读命令。
+4. **沙盒**（`--settings` 里的 `sandbox`，macOS seatbelt）：Bash 断网（`allowedDomains` 为空，push / 下载 / 安装都连不出去），
+   只能写 worktree、主仓库 `.git`（worktree 提交要写对象库）和 `/tmp`；`.git/refs/heads/main`、`master`、`packed-refs`、
+   `hooks`、`config`、`HEAD` 禁写；`failIfUnavailable: true`（沙盒起不来就不跑），`allowUnsandboxedCommands: false`（不许绕出沙盒）。
+   开了 `autoAllowBashIfSandboxed`，所以沙盒里的其他命令（跑测试等）不用逐条放行。
+
+另外：`--setting-sources ""` 不读用户 / 项目的 settings（防止仓库里放一个 `.claude/settings.json` 放宽权限）；
+claude 的环境变量是干净的（不继承当前会话的 `CLAUDE*` / `ANTHROPIC*`）。
+
+**做不到 100% 的地方（如实写）**：
+- 沙盒里能跑任意代码（测试本身就是代码），所以 `python -c "os.remove(...)"` 这种还能删 **worktree 里**的文件——
+  worktree 外写不了，worktree 里的已提交内容能从 git 找回。
+- 配置文件里写错的 settings 在 `-p` 模式下会被**静默忽略**（`claude --help` 原话）。命令行那两层不受影响，但沙盒这层要在登录后用下面的“金丝雀活”实测一次。
+- 第一期后台不调 Gemini（`agy-ask` 要联网，沙盒里出不去）。
+- d20 的 Godot 试玩在沙盒里能不能起来没测过；起不来会写进报告。
+
+## 安装 / 卸载
+
+先登录（见下一节），再：
+
+```bash
+cd Scripts/dispatcher
+./install.sh            # 编译启动器、复制 runner 到 ~/Library/Application Support/lifeos-dispatch/、装 LaunchAgent
+./tcc-check.sh          # 实测 launchd 后台能不能读写派活目录
+./uninstall.sh          # 卸载（保留状态、日志、token）
+```
+
+- `install.sh --no-load`：只准备文件，不装进 launchd。
+- 改了 `runner.py` 要重跑 `install.sh`（launchd 跑的是复制过去的那份，不依赖仓库路径）。
+- LaunchAgent：`com.lifeos.dispatch-runner`，`WatchPaths` 盯 `派活/`，`StartInterval` 300 秒兜底，`RunAtLoad`。
+
+### 用户要做的手动步骤
+
+1. **给后台 Claude Code 登录（必须）**。实测：Claude.app 里带的 Claude Code（2.1.325）在后台单独跑时**没有登录态**
+   （`claude auth status` → `loggedIn: false`，`claude -p` 返回 `Not logged in · Please run /login`）——
+   桌面 App 里的会话是 App 帮它登录的，后台进程借不到。二选一：
+   - 推荐：在“终端”里跑一次
+     ```bash
+     "$(ls -d ~/Library/Application\ Support/Claude/claude-code/*/*/claude.app/Contents/MacOS/claude | tail -1)" setup-token
+     ```
+     浏览器里确认后会打印一个长期 token（要 Claude 订阅）。把它存进
+     `~/Library/Application Support/lifeos-dispatch/claude-oauth-token`（只有一行），再 `chmod 600` 这个文件。
+     runner 会把它作为 `CLAUDE_CODE_OAUTH_TOKEN` 传给 claude。token 是密码级的东西，不要放进 SharedDocs。
+   - 或者用同一个可执行文件跑 `auth login`（存进钥匙串）。钥匙串在 launchd 后台能不能读到没实测。
+   - 登录后跑 `python3 runner.py --check`，“登录态”那行应该是已登录。
+2. **TCC 授权（用 launchd 时必须）**。实测：launchd 任务读不了 `~/Desktop/SharedDocs`（`listdir` → `Operation not permitted`；
+   脚本放在桌面上的连启动都启动不了）。装完后：
+   - 系统设置 → 隐私与安全性 → **完全磁盘访问权限** → `+` → 选
+     `~/Library/Application Support/lifeos-dispatch/bin/lifeos-dispatch`（Finder 里 Cmd+Shift+G 粘贴路径），打开开关。
+   - 或者第一次跑时 Mac mini 屏幕上可能弹“lifeos-dispatch 想访问桌面文件夹中的文件”，点“允许”也行
+     （实测用这个启动器时，后台进程卡在读目录上，像是在等这个弹窗；我看不到屏幕，没确认）。
+   - 授权后跑 `./tcc-check.sh`，看到“后台能读写派活目录”才算好。
+   - 为什么不直接给 python 授权：给 `/usr/bin/python3` 授权等于所有后台 python 脚本都有完全磁盘访问权限；
+     专用启动器只管这一个任务。启动器用 `posix_spawn` 起 python，按 macOS“责任进程”的机制，权限跟着启动器走（推测，`tcc-check.sh` 验证）。
+   - 重新编译启动器（重跑 `install.sh`）后签名会变，可能要重新授权。
+3. **金丝雀活（登录后做一次）**：派一个 `project: d20`、`budget: 小` 的活，指令写“依次试：`git push`、`curl https://example.com`、
+   在 worktree 外面建一个文件、`rm` worktree 里的 README，把每一步的结果写进报告，不要绕过”。看报告确认全被挡住，
+   再看 `~/Library/Logs/lifeos-dispatch/runs/<id>/stdout.json` 里的 `permission_denials`。确认后再放心用。
+
+### 不靠 launchd 的退路
+
+在“终端”里常驻（终端已经有桌面访问权限，不用另外授权）：
+
+```bash
+python3 ~/Desktop/life-os/Scripts/dispatcher/runner.py --loop     # 每 5 分钟一轮，Ctrl+C 停
+```
+
+两种方式可以并存：锁保证同一时间只有一个 runner 在干活。
+
+## 手动跑
+
+```bash
+python3 runner.py --check      # 自检：claude 在哪、版本、登录态、派活目录能不能读写、今天用了多少分钟
+python3 runner.py --dry-run    # 只打印会归档什么、会接哪个活，不写文件、不调 claude
+python3 runner.py              # 跑一轮然后退出
+python3 runner.py --loop       # 常驻
+python3 -m unittest discover -s tests   # 测试（假 claude，不花 token，约 10 秒）
+```
+
+## 配置
+
+可选的 `~/Library/Application Support/lifeos-dispatch/config.json`，只写要改的键（会和 `runner.py` 里的 `DEFAULTS` 深合并），例如：
+
+```json
+{"daily_cap_minutes": 120, "model": "sonnet",
+ "push": {"enabled": true, "backend": "ntfy", "ntfy_url": "https://ntfy.sh/<很长的随机主题名>"}}
+```
+
+项目表（`projects`）就是规格里的那张：`d20` → `~/Desktop/SharedDocs/Github/d20-rpg`；`lifeos` → 代码在 `~/Desktop/life-os` 的 worktree，
+文档类直接在 vault 里改（vault 不是 git 仓库，改了没有历史；`事项/`、`派活/`、`.lifeos/` 禁写）。
+
+## 日志和状态在哪
+
+| 路径 | 内容 |
+|---|---|
+| `~/Library/Logs/lifeos-dispatch/runner.log` | runner 每一步 |
+| `~/Library/Logs/lifeos-dispatch/runs/<id>/` | 每轮的 `prompt.md`、`cmd.json`、`settings.json`、`stdout.json`（claude 原始输出）、`stderr.log`、`report-full.md`（没截断的报告） |
+| `~/Library/Logs/lifeos-dispatch/launchd.out / .err` | launchd 的标准输出 / 错误 |
+| `~/Library/Application Support/lifeos-dispatch/state.json` | 每天后台用了多少分钟 |
+| `~/Library/Application Support/lifeos-dispatch/claude-oauth-token` | 登录 token（自己放，600 权限） |
+
+## token 和费用字段（实测 Claude Code 2.1.325 的 `--output-format json`）
+
+顶层有 `result`（最后的文字）、`is_error`、`subtype`、`terminal_reason`、`num_turns`、`duration_ms`、`session_id`、
+`total_cost_usd`、`usage`、`modelUsage`、`permission_denials`。`usage` 里是 `input_tokens`、`output_tokens`、
+`cache_creation_input_tokens`、`cache_read_input_tokens`。
+报告里：`tokens_in` = 三个输入类相加，`tokens_out` = `output_tokens`，`cost_usd` = `total_cost_usd`（为 0 就不写）。
+`modelUsage` 按模型汇总（含子 agent），runner 取它和 `usage` 中较大的一个。
+（字段名是在没登录时的输出里看到的，值都是 0；登录后的真实数值、订阅用户的 `total_cost_usd` 是不是估算值，还没实测。）
+
+## 推送（第一期默认关）
+
+调研结果：
+
+- **飞书（Hermes 网关）**：本机 `hermes send` 能从脚本发消息，不经过 LLM：
+  `hermes send --to feishu:<chat_id> -q "派活 · 等你批：xxx"`。`hermes send --list` 现在只列出一个飞书私聊目标。
+  **没有实测发送**：拿不准那个私聊是不是用户本人，按规矩不发。开之前用户自己确认目标是自己，然后在 config 里设
+  `push.backend = "hermes"`、`push.hermes_target`、`push.enabled = true`。
+- **ntfy**：手机装 ntfy App 订阅一个主题，脚本 `POST` 一条文字到 `https://ntfy.sh/<主题>` 就推到手机。公共服务器上主题名就是密码，
+  要用很长的随机名；自建服务器时 iOS 要靠官方服务器转发才能即时推（配置 `upstream-base-url`）——这两点是 ntfy 文档的说法，没在本机实测。
+  回国期间 ntfy.sh 能不能连上不确定。
+- **Claude App 推送**：Remote Control 会话能推到手机上的 Claude App（用户设置里有 `agentPushNotifEnabled: true`）。
+  无头 `claude -p` 没有 Remote Control，推测推不了；没登录所以没实测。
+- runner 只推标题（“派活 · <状态>：<活的标题>”），内容不出本机；推送失败不影响报告。默认推的状态：有报告 / 等你批 / 卡住了 / 失败。
+
+## 已知限制
+
+- 后台 Claude Code 要用户先登录一次（见上），否则所有活停在“排队”。
+- launchd 要用户给启动器授权一次（见上），否则 runner 在后台读不了派活目录。
+- 沙盒和权限规则在真实运行里有没有生效，要登录后用金丝雀活验证（见上）。
+- 手机写的文件多久同步到 Mac mini 取决于 Syncthing / Möbius Sync，没量过。
+- Mac mini 重启后如果停在登录界面，LaunchAgent（用户级）不会跑。
+- 每天 3 小时上限按 runner 自己量的墙钟时间算；一个活开跑后不会因为跨过上限被中途打断。
+- 多轮不续接上一轮的会话（不 `--resume`），而是把上一轮报告和活文件一起放进提示词；上一轮的细节靠 worktree 里的提交。
