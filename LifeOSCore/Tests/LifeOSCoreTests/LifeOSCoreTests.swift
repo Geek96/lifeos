@@ -1510,6 +1510,98 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
     }
 }
 
+/// 讲稿跟随来回跳的复现和修复：交界处的抖动、seek 前后的旧读数、倍速、乱序的时间
+@Suite struct PodcastFollowerTests {
+    // 四段：0、10、14、14.5（很短的一段）、30
+    let cues: [PodcastNotes.Cue] = [.init(block: 1, start: 0), .init(block: 3, start: 10),
+                                    .init(block: 5, start: 14), .init(block: 6, start: 14.5),
+                                    .init(block: 8, start: 30)]
+
+    /// 每次都重算（旧做法）时，交界附近读数前后抖一点，高亮就来回跳
+    @Test func statelessLookupFlickersAtBoundary() {
+        let noisy: [TimeInterval] = [9.7, 9.85, 9.75, 9.9, 9.78, 10.1, 9.95, 10.3]
+        let ids = noisy.map { PodcastNotes.block(at: $0, in: cues)! }
+        let changes = zip(ids, ids.dropFirst()).filter { $0 != $1 }.count
+        #expect(changes >= 4)   // 复现：1 ↔ 3 来回好几次
+        var f = PodcastFollower(cues: cues)
+        let followed = noisy.map { f.update($0)! }
+        #expect(zip(followed, followed.dropFirst()).filter { $0 != $1 }.count == 1)   // 只换一次
+        #expect(followed.last == 3)
+    }
+
+    @Test func monotonicPlaybackAdvancesEveryParagraph() {
+        var f = PodcastFollower(cues: cues)
+        var seen: [Int] = []
+        var t = 0.0
+        while t < 40 {   // 0.5 秒一次回调，加一点噪声（±0.15 秒）
+            let noise = (t.truncatingRemainder(dividingBy: 1.5) < 0.75 ? 0.15 : -0.15)
+            if let b = f.update(t + noise), seen.last != b { seen.append(b) }
+            t += 0.5
+        }
+        #expect(seen == [1, 3, 5, 6, 8])   // 每段按顺序出现一次，不回头
+    }
+
+    @Test func seekBackwardAndForwardSwitchImmediately() {
+        var f = PodcastFollower(cues: cues)
+        #expect(f.update(31) == 8)
+        #expect(f.update(31 - 15) == 6)    // 后退 15 秒
+        #expect(f.update(16.5) == 6)
+        #expect(f.update(1) == 1)          // 拖回开头
+        #expect(f.update(31) == 8)         // 快进 30 秒
+        #expect(f.update(28.5) == 6)       // 往回 2.5 秒：超过容差，照换
+    }
+
+    @Test func rateChangeOnlyMakesTimeFaster() {
+        // 倍速改的是每秒走多少音频时间，位置仍然只往前走：2 倍速每次回调走 1 秒
+        var f = PodcastFollower(cues: cues)
+        var seen: [Int] = []
+        for i in 0...40 { if let b = f.update(Double(i) + 0.5), seen.last != b { seen.append(b) } }
+        #expect(seen == [1, 3, 6, 8])   // 14.5 那段在两次回调之间念完就跳过，不回头
+    }
+
+    @Test func outOfOrderCuesAreMadeMonotonic() {
+        // timing 写坏（中间一个时间比前面早）：二分查找在乱序数组上会乱跳；整理后只往前走
+        let bad: [PodcastNotes.Cue] = [.init(block: 0, start: 0), .init(block: 1, start: 20),
+                                       .init(block: 2, start: 5), .init(block: 3, start: 30)]
+        var f = PodcastFollower(cues: bad)
+        #expect(f.cues.map(\.start) == [0, 20, 20, 30])
+        var seen: [Int] = []
+        for t in stride(from: 0.0, through: 40, by: 0.5) { if let b = f.update(t), seen.last != b { seen.append(b) } }
+        #expect(seen == [0, 2, 3])
+    }
+
+    @Test func replaceKeepsCurrentBlock() {
+        var f = PodcastFollower(cues: cues)
+        f.update(14.2)
+        #expect(f.block == 5)
+        f.replace(cues: cues.map { .init(block: $0.block, start: $0.start + 0.5) })
+        #expect(f.block == 5)
+        #expect(f.update(14.1) == 5)       // 新时间表里 14.1 还在 3 那段（差 0.4 秒），小幅回退不换
+        #expect(PodcastFollower(cues: []).block == nil)
+    }
+
+    @Test func seekFilterDropsStaleReadingsUntilSeekLands() {
+        var s = PodcastSeekFilter()
+        let t0 = Date(timeIntervalSince1970: 1000)
+        #expect(s.accept(100, now: t0) == 100)
+        let id = s.begin(20, now: t0)
+        // seek 还没完成：周期回调读到的还是 100 附近的旧时间，不公布
+        #expect(s.accept(100.4, now: t0.addingTimeInterval(0.1)) == nil)
+        #expect(s.accept(20.3, now: t0.addingTimeInterval(0.3)) == 20.3)   // 到了
+        #expect(s.accept(100.9, now: t0.addingTimeInterval(0.4)) == 100.9) // 之后照常
+        // 连着 seek 两次：只认最后一次的完成
+        let a = s.begin(50, now: t0), b = s.begin(80, now: t0)
+        s.finish(a)
+        #expect(s.accept(50.2, now: t0.addingTimeInterval(0.1)) == nil)
+        s.finish(b)
+        #expect(s.accept(50.2, now: t0.addingTimeInterval(0.2)) == 50.2)
+        // 一直没完成：超时以后照常接受
+        _ = s.begin(10, now: t0)
+        #expect(s.accept(300, now: t0.addingTimeInterval(2.5)) == 300)
+        _ = id
+    }
+}
+
 @Suite struct PhoneRecordTests {
     private func tempVault() -> URL {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("lifeos-test-\(UUID().uuidString)")

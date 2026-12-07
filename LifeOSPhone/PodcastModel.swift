@@ -34,6 +34,8 @@ final class PodcastModel {
     private(set) var current: PodcastEpisode?
     private(set) var isPlaying = false
     private(set) var position: TimeInterval = 0
+    /// seek 还没完成时挡掉旧读数
+    @ObservationIgnored private var seekFilter = PodcastSeekFilter()
     private(set) var duration: TimeInterval = 0
     private(set) var rate: Float
     private(set) var sleep: SleepTimer = .off
@@ -198,9 +200,13 @@ final class PodcastModel {
         position = p.position
         duration = p.duration ?? e.duration ?? 0
         progress[e.id] = p
-        // 接着上次的位置往回退 3 秒，接上话头
+        // 接着上次的位置往回退 3 秒，接上话头（公布的位置也跟着退，免得下一次回调再往回跳 3 秒）
         let start = max(p.position - 3, 0)
-        player?.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        position = start
+        let id = seekFilter.begin(start)
+        player?.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in self?.seekFilter.finish(id) }
+        }
         resume()
     }
 
@@ -272,8 +278,13 @@ final class PodcastModel {
         let limit = duration > 0 ? duration - 1 : t
         let target = min(max(t, 0), max(limit, 0))
         position = target
+        // seek 完成前周期回调可能还读到旧时间，`seekFilter` 把它挡掉（不然讲稿跟随会在两段之间闪）
+        let id = seekFilter.begin(target)
         player?.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in self?.updateNowPlaying() }
+            Task { @MainActor in
+                self?.seekFilter.finish(id)
+                self?.updateNowPlaying()
+            }
         }
         saveNow()
     }
@@ -374,8 +385,7 @@ final class PodcastModel {
 
     private func tick() {
         guard let player, let item = player.currentItem, current != nil else { return }
-        let t = player.currentTime().seconds
-        if t.isFinite { position = t }
+        if let t = seekFilter.accept(player.currentTime().seconds) { position = t }
         let d = item.duration.seconds
         if d.isFinite, d > 0, abs(d - duration) > 0.5 { duration = d }
         isPlaying = player.timeControlStatus != .paused

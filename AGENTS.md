@@ -88,6 +88,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   手动拖动后先不跟，底部出“回到正在念的”。每段开始时间来自音频旁边的同名 `.timing.json`（`synth.py` 合成时写，旧音频用 `_工具/timing_from_log.py` 从合成日志补算），
   `PodcastTiming` 读、`PodcastNotes.cues` 按顺序对上念出来的段（`isSpoken`：普通段落、不算停顿行），段数一样且九成以上核对文字（`timingKey`，和 `synth.py` 同规则取前 20 个字）一致才用；
   否则 `PodcastNotes.estimate` 按章节开头（准）+ 字数估算，顶部写一句“位置按字数估算”。`PodcastNotes.block(at:in:)` 找当前那段（提前 0.2 秒）。
+  防来回跳（2026-12-06）：当前段由 `PodcastFollower`（`Podcast.swift`）定——往后进了下一段（提前 0.2 秒）就换，往回只有退到当前段开头前 1 秒以上才换，cue 先整理成不往回走；`PodcastModel` 用 `PodcastSeekFilter` 挡掉 seek 完成前周期回调读到的旧时间。界面只在段真的换了时滚一次（两次至少隔 0.45 秒、只滚到最后那段），播放位置只在 `PodcastPositionWatcher` 小视图里读（整页不每 0.5 秒重算），段落是 `PodcastNotesRow`（Equatable，markdown 预先解析）；不用 `scrollPosition(id:)`（会和 `scrollTo` 抢位置），阅读位置用只读的 `onScrollTargetVisibilityChange` 记；高亮只画背景和竖条、不改排版；用 VStack 不用 LazyVStack。
   进度、倍速、播放模式存在手机 UserDefaults（`podcastProgress` 等），**不写任何同步文件夹里的文件**。界面在 `LifeOSPhone/PhonePodcastView.swift`。
   电脑版只看讲稿（2026-11-08 加）：左栏“插件”里的“讲稿”（`AppModel.Page.podcast`，`LifeOS/UI/PodcastNotesView.swift`），左边节目和每一集（`PodcastLibrary.scan`），
   右边按 `PodcastNotes.parse` 一段一段显示，“目录”跳到 `## ` 小标题，字号可调，“播放音频”交给默认 App 打开。自测 / 快问快答（小标题带这两个词的那节）的答案先藏起来，停顿行“（停 N 秒）”的位置是“看答案”按钮，顶部可勾“显示全部答案”（`PodcastNotes.quizAnswers`）。文件夹默认 `~/Desktop/SharedDocs/讲书`，

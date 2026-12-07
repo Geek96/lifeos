@@ -288,6 +288,102 @@ public extension PodcastNotes {
     }
 }
 
+/// 讲稿“跟随”的状态：记着现在标的是哪段，播放位置来了才决定换不换。
+/// 只用 `PodcastNotes.block(at:in:)` 每次重算时，位置在两段交界处前后抖一点（AVPlayer 的回调、seek 刚发出时读到的旧时间），
+/// 高亮和滚动就会在两段之间来回跳。这里加一点“粘性”：
+/// - 往后换段：位置进了下一段（提前 `lead` 秒）就换，正常播放不受影响；
+/// - 往回换段：只有退到当前段开头之前 `backTolerance` 秒以上才换（真正往回拖、后退 15 秒都远超这个数），小抖动不换。
+public struct PodcastFollower: Sendable {
+    public static let lead: TimeInterval = 0.2
+    public static let backTolerance: TimeInterval = 1.0
+
+    /// 整理过的开始时间：保证不往回走（timing 写错、估算夹出来的同一时刻都不会让二分查找乱跳）
+    public private(set) var cues: [PodcastNotes.Cue]
+    /// 现在标的是第几个 cue（不是 block id）
+    public private(set) var index: Int?
+
+    public init(cues: [PodcastNotes.Cue]) {
+        var clean: [PodcastNotes.Cue] = []
+        for c in cues {
+            var c = c
+            if let last = clean.last, c.start < last.start { c.start = last.start }
+            clean.append(c)
+        }
+        self.cues = clean
+    }
+
+    /// 现在标的那段的 id
+    public var block: Int? { index.map { cues[$0].block } }
+
+    /// 播放位置更新一次；返回更新后正在念的那段的 id
+    @discardableResult
+    public mutating func update(_ t: TimeInterval) -> Int? {
+        guard !cues.isEmpty, t.isFinite else { return block }
+        let raw = Self.rawIndex(at: t, in: cues)
+        if let cur = index, raw < cur, t + Self.lead >= cues[cur].start - Self.backTolerance {
+            return block   // 刚过交界又抖回来一点：不换
+        }
+        index = raw
+        return block
+    }
+
+    /// 换了讲稿 / 时间表（时长读到后重算）：保留当前的段，下次 update 再按位置定
+    public mutating func replace(cues new: [PodcastNotes.Cue]) {
+        let keep = block
+        self = PodcastFollower(cues: new)
+        if let keep { index = cues.firstIndex { $0.block == keep } }
+    }
+
+    /// 开始时间不晚于 t + lead 的最后一个 cue；还没到第一段时是第一个
+    static func rawIndex(at t: TimeInterval, in cues: [PodcastNotes.Cue]) -> Int {
+        var lo = 0, hi = cues.count - 1, best = 0
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            if cues[mid].start <= t + lead { best = mid; lo = mid + 1 } else { hi = mid - 1 }
+        }
+        return best
+    }
+}
+
+/// 播放器对外公布的位置：seek 刚发出、还没完成时，周期回调可能还读到 seek 之前的旧时间，
+/// 把位置拉回去一下再跳过来（讲稿跟随就会在两段之间闪一下）。seek 没完成时只认离目标不远的读数。
+public struct PodcastSeekFilter: Sendable {
+    /// seek 没完成时，读数离目标在这个范围内就当作已经到了
+    public static let window: TimeInterval = 1.5
+    /// seek 一直没回调（被新的 seek 取消等）时，最多等这么久就照常接受读数
+    public static let timeout: TimeInterval = 2.0
+
+    private var target: TimeInterval?
+    private var issued: Date = .distantPast
+    private var generation = 0
+
+    public init() {}
+
+    /// 发出一次 seek；返回这次的编号，完成回调时交回来
+    public mutating func begin(_ t: TimeInterval, now: Date = Date()) -> Int {
+        generation += 1
+        target = t
+        issued = now
+        return generation
+    }
+
+    /// seek 完成（只有最近那次的完成才算数）
+    public mutating func finish(_ id: Int) {
+        if id == generation { target = nil }
+    }
+
+    /// 周期回调读到的时间：可以公布就返回它，还是 seek 之前的旧读数就返回 nil（保持原来的位置）
+    public mutating func accept(_ t: TimeInterval, now: Date = Date()) -> TimeInterval? {
+        guard t.isFinite else { return nil }
+        guard let target else { return t }
+        if abs(t - target) <= Self.window || now.timeIntervalSince(issued) > Self.timeout {
+            self.target = nil
+            return t
+        }
+        return nil
+    }
+}
+
 public enum PodcastLibrary {
     public static let audioExtensions: Set<String> = ["m4a", "mp3", "m4b", "aac", "wav", "aif", "aiff", "caf", "flac"]
 
