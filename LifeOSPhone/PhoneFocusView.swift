@@ -31,7 +31,11 @@ struct PhoneFocusView: View {
                 FocusLogSection()
             }
             .navigationTitle("专注")
-            .toolbar { SettingsButton() }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) { ExecuteSegmentPicker() }
+                ToolbarItem(placement: .primaryAction) { SettingsButton() }
+            }
             .refreshable { model.reload() }
             .safeAreaInset(edge: .bottom) { PhoneNoticeBanner() }
             .sheet(item: $focus.pending) { s in FocusDoneSheet(session: s) }

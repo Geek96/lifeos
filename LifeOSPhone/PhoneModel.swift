@@ -4,6 +4,7 @@ import LifeOSCore
 /// 手机版：内容由电脑决定，手机通过 Möbius Sync（Syncthing，发送和接收）拿到 vault。
 /// 写入只有五种：`toggleShopping` 只改 `健康/购物清单.md` 里那一行的勾选框（`ShoppingList.toggle`）；
 /// `saveFocus` 往 `健康/专注/当天.md` 追加一行（这个文件夹只有手机写）；`saveWorkout` 在 `健康/训练记录/` 新建一个文件（不覆盖）；
+/// 派活（2026-12-07 第一期）：在 `派活/` 新建活文件、往活文件的 `## 回复` / `## 批准` 追加一行、改 `state` / `keep`（`PhoneDispatchView.swift`），永远不写 `派活/报告/`；
 /// `phoneUsed` 推算的睡眠只补 `健康/睡眠/` 里还没有的那天；专注联动远景步骤、选了“做完了”时 `completeStep` 只把那一步的勾选框勾上。不删除、不改名任何文件。
 /// 用户在“文件”里选同步过来的文件夹（选 vault 本身或它的上级都行）；选上级时 CourseOS 学期目录也在授权范围内。
 @Observable
@@ -33,6 +34,8 @@ final class PhoneModel {
     var finals: [FinalsCourse] = []
     /// 收藏：卡池、积分、抽到的卡（手机只看，抽卡在电脑上）
     var cards = CardsSnapshot.empty
+    /// 派活（`派活/` 的活 + `派活/报告/` 的同名报告），新的在前。手机只写活文件，不写报告
+    var dispatch: [DispatchTask] = []
     var lastLoad: Date?
     var clock = Date()
     /// 一句短提示（勾购物清单没写成时），几秒后自己消失
@@ -125,6 +128,7 @@ final class PhoneModel {
         focus = focusAll.filter { $0.kind == .focus }
         rests = focusAll.filter { $0.kind == .rest }
         cards = config.plugins.cards ? CardsStore(vault: root).load(calendar: calendar) : .empty
+        dispatch = DispatchStore(vault: root).load(calendar: calendar)
         finals = config.courseos.resolvedSemesterURL(vault: root).map { FinalsProgress.load(semester: $0) } ?? []
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {
             do {

@@ -27,7 +27,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   电脑版检查器“这一次”：只改这一次…（`OccurrenceEditorSheet`）/ 取消这一次 / 恢复成原样，经 `VaultStore.setException` 写回；
   拖动已调整过的那一次只改它自己，拖动其他的仍是整个系列。界面用 `Occurrence.adjustedSystemImage` 图标 + 文字标出（不只靠颜色）。
   手机版只显示。注意：改系列的 start（编辑或拖动整个系列）不会跟着改 `exceptions` 的 date，挪了日期后旧例外可能对不上。
-- `templates/vault/` 是新 vault 的模板（RULES.md 第 16 版、入口文件、收件箱、lifeos.json 示例）。
+- `templates/vault/` 是新 vault 的模板（RULES.md 第 17 版、入口文件、收件箱、lifeos.json 示例）。
 
 ## 插件
 
@@ -106,6 +106,18 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
 ## 手机版（`LifeOSPhone/`）
 
 - **手机只写五样**（专注、训练、睡眠是 2026-11-05 用户同意的，第五样是 2026-12-05 同意的）：勾购物清单、专注、训练、睡眠、专注结束时勾上联动的远景步骤；其他内容由电脑决定。
+  另外是派活（2026-12-07 第一期，见下）。
+- **执行 Tab / 派活**（2026-12-07 第一期，用户定直接做；这是“App 里没有 agent 按钮”的例外，只限这一处，见 vault `远景/项目/甘特图提案/合并稿.md` 第五节）：底栏“专注”改名“执行”（`PhoneExecuteView`），导航栏中间分段 专注 / 派活
+  （`ExecuteSegmentPicker`，存在 UserDefaults `executeSegment`；专注段就是原来的 `PhoneFocusView`，功能不变）。
+  格式以 vault 的 `远景/项目/甘特图提案/第一期规格.md` 为准（Mac mini 上的 runner 也照它读写，**改格式两边一起改**），RULES 第 17 版“插件 · 派活”有摘要。
+  `LifeOSCore/Dispatch.swift`：`DispatchStore.load` 读 `派活/*.md`（`type: agent-task`）+ `派活/报告/` 同名报告，跳过 `.sync-conflict-` 副本；
+  `DispatchTask.status` 按规格算（`state: 取消` → 已取消 > `已收` > 报告 `status` > 待接），`DispatchStatus.group` 分组（卡住了 / 失败归“有报告”）；
+  报告“需要你批”取正文里最后一个以“需要你批”开头的标题下的列表项。写入只碰活文件（`isTaskFile`，报告一律拒绝），都经 `SafeFileWrite.update`：
+  `create`（`YYYY-MM-DD HHmm 标题.md`，标题取指令第一行前 24 字，重名加 ` 2`）、`reply`（`## 回复` 追加 `- MM-dd HH:mm 原话`）、
+  `approve`（`## 批准` 追加 `- [x] 原文`，已勾过不重复）、`setState`、`setKeep`（“留着”，`keep: true` / 删掉这一行）。
+  界面 `LifeOSPhone/PhoneDispatchView.swift`：列表分组（已收 / 已取消折叠）、新建 sheet（项目 → 一句话 → 紧急 → 预算 → 派）、详情（指令、回复、需要你批的批准按钮、
+  报告用 `MarkdownBlocks` 渲染、照这个继续 / 回复… / 分享全文 / 留着 / 已收 / 取消）。没有未读红点、逾期红字。归档由 runner 做，文件没了列表里自然消失。
+  调试：`-debugTab 4 -executeSegment 派活`，`-debugDispatch new` 打开新建、`detail` 打开最上面那个活。
   专注、训练、睡眠的读写在 `LifeOSCore/PhoneRecords.swift`，都经 `SafeFileWrite.update`（NSFileCoordinator 里从磁盘重读 → 改 → 写到 App 临时目录再 rename）：
   - 专注：`FocusStore.append` 往 `健康/专注/当天.md` 追加一行（只有手机写这个文件夹）。界面 `PhoneFocusView.swift`（底栏“专注”），
     状态 `FocusModel.swift`：时长 = 预设 25/45/60/90 分钟 + 拨盘（`MinuteDial`，5–180 分钟、每格 5 分钟，一圈 180；沿圆环拖或点 − / +）或正计时；

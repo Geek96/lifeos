@@ -49,7 +49,7 @@ struct LifeOSPhoneApp: App {
     }
 }
 
-/// 分页：今天 / 日历 / 专注 / 营养（健康插件）/ 听（听插件）；还没选文件夹时先选
+/// 分页：今天 / 日历 / 执行（专注 + 派活）/ 营养（健康插件）/ 听（听插件）；还没选文件夹时先选
 struct PhoneRootView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(PodcastModel.self) private var podcast
@@ -64,7 +64,7 @@ struct PhoneRootView: View {
             TabView(selection: $tab) {
                 Tab("今天", systemImage: "sun.max", value: 0) { PhoneTodayView() }
                 Tab("日历", systemImage: "calendar", value: 1) { PhoneCalendarView() }
-                Tab("专注", systemImage: "timer", value: 4) { PhoneFocusView() }
+                Tab("执行", systemImage: "timer", value: 4) { PhoneExecuteView() }
                 if model.config.plugins.health {
                     Tab("营养", systemImage: "fork.knife", value: 2) { PhoneNutritionView() }
                 }
@@ -132,7 +132,7 @@ struct PhoneSettingsSheet: View {
                     Section("课程") { Text(e).foregroundStyle(.secondary) }
                 }
                 Section {
-                    Text("手机只会勾购物清单、记专注（健康/专注/）、记训练（健康/训练记录/ 新建）、补记睡眠（健康/睡眠/ 里没记的那天）。别的要改，在电脑上改，或者跟 agent 说。")
+                    Text("手机只会勾购物清单、记专注（健康/专注/）、记训练（健康/训练记录/ 新建）、补记睡眠（健康/睡眠/ 里没记的那天）、派活（派活/ 里自己的活文件，不写报告）。别的要改，在电脑上改，或者跟 agent 说。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
