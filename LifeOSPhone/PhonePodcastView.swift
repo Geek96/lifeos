@@ -631,6 +631,8 @@ struct PodcastNotesSheet: View {
     private func restore(_ proxy: ScrollViewProxy) {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(50))   // 等第一次排版
+            // 暂停时位置不变、advance 不会被调用，先把正在放的章节标出来（小标题的喇叭图标）
+            playingChapter = isThisEpisode ? podcast.currentChapter : nil
             if follow && isThisEpisode {
                 advance(podcast.position, proxy, force: true)
             } else if let saved = savedTop, saved > 0, saved < blocks.count {   // 讲稿改短了、记的那段已经没有了，就从头看
