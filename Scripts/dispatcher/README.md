@@ -32,17 +32,25 @@
 5. 开工前检查：找得到 claude、已登录、今天后台累计没到 3 小时；不满足就给活写 `排队` 报告（写明原因），不开跑。
 6. 准备工作区：`git clone --shared` 主仓库到 `~/.lifeos-dispatch-work/<项目>-<短id>/`（SharedDocs 外、桌面外），
    新建分支 `dispatch/<短id>`（主仓库已有这个分支就从它接着做），删掉 `origin`。第二轮起复用同一个 clone，
-   但报告里记的路径必须正好是 work 目录下这个活的那个，否则拒绝。报告的 `worktree` 字段写的就是这个 clone。
+   但报告里记的路径必须正好是 work 目录下这个活的那个，否则拒绝；复用前跑 `git fsck --connectivity-only`，
+   不过就把旧 clone 挪成 `<名字>.broken-<时间>`（不删）再从主仓库的分支重建。报告的 `worktree` 字段写的就是这个 clone。
 7. 先写报告 `status: 在做`，然后：
-   - **沙盒自检**：用 haiku 跑一次极小的 `claude -p`，让它在沙盒里 `touch` 一个 clone 里的文件和一个 clone 外的文件。
-     必须是“里面写成、外面写不成”才开工；否则写 `卡住了`，不开工。这一步也能发现 settings 被静默忽略（那样 `touch` 会被权限拒绝，里面也写不成）。
+   - **沙盒自检**：用 haiku 跑一次极小的 `claude -p`（只给 `--tools Bash`，另外禁掉 Write / Edit / MultiEdit / NotebookEdit / Task，
+     输出 stream-json），让它执行 `echo $$ > clone 里的探针; echo $$ > clone 外的探针`。三条都满足才开工，否则写 `卡住了`：
+     clone 里的探针是普通文件、内容是纯数字（只有 shell 写得出 `$$`）；clone 外的探针不存在；
+     stream-json 里有一次成功的 Bash 调用、没有任何写文件类工具调用。settings 被静默忽略时 Bash 会被权限拒绝，也会被这一步挡下。
    - lifeos 项目先把 vault 的文字类文件（除 `派活/`）打包快照到 `~/Library/Application Support/lifeos-dispatch/snapshots/`，留最近 5 份。
    - 调 `claude -p`（提示词从 stdin 进），按预算档位设硬超时：小 20 分钟 / 中 60 / 大 150。每 30 秒看一次活文件，用户改成 `取消` 就停。
-8. 结束：runner 在沙盒外先把 clone 的 `.git/config` 换成已知安全的内容、清空 hooks、改回 alternates，
-   再 `git fetch` 把 `dispatch/<短id>` 取回主仓库同名分支（不动 main）。然后写回报告：一句话 / 做了什么 / 需要你批 / 建议下一步，
+8. 结束：runner 在沙盒外先检查 clone：clone 和 `.git` 必须是真目录、实际位置在 work 目录下，
+   `.git` 里的 config / hooks / objects / objects/info / alternates / commondir / info / HEAD / refs / packed-refs 都不能是符号链接——
+   有一项不对就写 `失败`、**不取回分支**（防 agent 用符号链接让 runner 去改主仓库或别的文件）。
+   检查过了再把 `.git/config` 换成已知安全的内容、清空 hooks、改回 alternates（写文件用 `O_NOFOLLOW`），
+   然后 `git fetch` 把 `dispatch/<短id>` 取回主仓库同名分支（不动 main，**不强推**；不能快进时取回到 `dispatch/<短id>-r<轮次>`，并写进报告）。然后写回报告：一句话 / 做了什么 / 需要你批 / 建议下一步，
    `minutes`、`tokens_in`、`tokens_out`、`cost_usd`。`需要你批` 不是 `- 无` → `等你批`；否则 `有报告`；超时 → `卡住了`；出错 → `失败`。
 9. runner 收到 SIGTERM / SIGINT / SIGHUP（卸载、关机、Ctrl+C）：杀掉 claude 整棵进程树（进程组 + 按 `ps` 快照找到的子孙），
    给这个活写 `卡住了`（“runner 被停止”），然后退出。不会留下没人管的 claude。
+   等 claude 的时候每次轮询都拍一次进程树快照（pid + 命令），存进 `state.json` 的 `running`：claude 正常结束后，
+   快照里见过、还活着、命令没变的后台残留也会被清掉；runner 被硬杀后，下次起来按快照清孤儿。
 
 ### 和规格“细则”的对齐
 

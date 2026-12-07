@@ -122,6 +122,10 @@ SAFE_GIT_CONFIG = """[core]
 """
 
 
+class UnsafeClone(Exception):
+    """agent 把 clone 改成了 runner 在沙盒外不能安全去碰的样子（符号链接、.git 不是真目录等）。"""
+
+
 class Stop(BaseException):
     """收到 SIGTERM / SIGINT / SIGHUP：收尾（杀掉 claude 整棵进程树、写报告）后退出。"""
 
@@ -183,6 +187,67 @@ def atomic_write(path: Path, text: str, tmp_dir: Optional[Path] = None) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+
+def write_nofollow(path: Path, text: str) -> None:
+    """写文件但绝不顺着符号链接走（O_NOFOLLOW：最后一级是符号链接就报错）。"""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def build_cmd(parts: dict, extra_denied: Optional[List[str]] = None, tools: Optional[str] = None,
+              output: str = "json", model: Optional[str] = None) -> List[str]:
+    cmd = [parts["claude"], "-p", "--output-format", output]
+    if output == "stream-json":
+        cmd.append("--verbose")
+    cmd += ["--permission-mode", "dontAsk",
+            # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 时 2.1.325 会把权限模式强制改回 default（实测警告），
+            # 所以再加这一条：凡是会弹“要不要允许”的一律自动拒绝，效果等同 dontAsk
+            "--permission-prompts", "none",
+            "--setting-sources", "",
+            "--strict-mcp-config",
+            "--settings", parts["settings"]]
+    if parts.get("vault"):
+        cmd += ["--add-dir", parts["vault"]]
+    if tools:
+        cmd += ["--tools", tools]
+    cmd += ["--allowedTools", *parts["allowed"], "--disallowedTools", *parts["denied"], *(extra_denied or [])]
+    if model:
+        cmd += ["--model", model]
+    return cmd
+
+
+def stream_tool_summary(path: Path) -> Tuple[bool, set]:
+    """读 `--output-format stream-json` 的记录：返回 (有没有成功的 Bash 调用, 出现过的写文件类工具名)。"""
+    bash_ids, writers, ok = set(), set(), False
+    results: Dict[str, bool] = {}
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+    except FileNotFoundError:
+        return False, set()
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        msg = ev.get("message") if isinstance(ev, dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "tool_use":
+                name = str(item.get("name", ""))
+                if name == "Bash":
+                    bash_ids.add(item.get("id"))
+                elif name in ("Write", "Edit", "MultiEdit", "NotebookEdit", "Task", "Agent"):
+                    writers.add(name)
+            elif item.get("type") == "tool_result":
+                results[item.get("tool_use_id")] = not item.get("is_error", False)
+    ok = any(results.get(i) for i in bash_ids)
+    return ok, writers
 
 
 def current_host() -> str:
@@ -932,12 +997,16 @@ class Runner:
             # 第 2 轮复用：路径必须在 runner 自己的 work 目录下，并且就是这个活的那个名字
             if not (is_under(p, self.work_dir) and p.resolve() == path.resolve()):
                 raise RuntimeError("报告里的工作目录 %s 不在 %s 下，拒绝复用" % (prev, tilde(self.work_dir)))
-        if (path / ".git").is_dir():
-            self.sanitize_clone(path, Path(proj["repo"]))
-            return path, branch
-        if path.exists():
-            raise RuntimeError("%s 已存在但不是 git 仓库" % tilde(path))
         repo = proj["repo"]
+        if os.path.lexists(str(path)):
+            self.sanitize_clone(path, Path(repo))  # 先查符号链接 / 位置，不安全直接抛 UnsafeClone
+            fsck = self.git("-C", str(path), "fsck", "--connectivity-only", "--no-progress", check=False)
+            if fsck.returncode == 0:
+                return path, branch
+            # 坏了就挪到一边重建（不删；分支上一轮已经取回主仓库）
+            aside = path.with_name(path.name + ".broken-" + now().strftime("%Y%m%d-%H%M%S"))
+            os.rename(str(path), str(aside))
+            self.log("clone 没通过 git fsck，挪到 %s 后重建：%s" % (tilde(aside), (fsck.stderr or "").strip()[:300]))
         self.work_dir.mkdir(parents=True, exist_ok=True)
         # --shared：借用主仓库的对象库（只读），新对象写在 clone 自己的 .git 里；不复制 1.9 GB 的 d20 历史
         self.git("clone", "--quiet", "--shared", "--no-checkout", repo, str(path))
@@ -949,36 +1018,88 @@ class Runner:
         self.sanitize_clone(path, Path(repo))
         return path, branch
 
+    def check_clone_safe(self, clone: Path) -> None:
+        """runner 在沙盒外动 clone 之前的检查：任何一项是符号链接、.git 不是真目录、
+        或者实际位置不在 work 目录下，就抛 UnsafeClone（防 agent 用符号链接让 runner 去改别处的文件）。"""
+        work = os.path.realpath(str(self.work_dir))
+
+        def real_dir(p: Path, what: str) -> None:
+            try:
+                st = os.lstat(str(p))
+            except FileNotFoundError:
+                raise UnsafeClone("%s 不存在：%s" % (what, tilde(p)))
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                raise UnsafeClone("%s 不是真目录（可能是符号链接）：%s" % (what, tilde(p)))
+
+        # work 目录到 clone 的每一级都不能是符号链接
+        real_dir(clone, "工作目录")
+        rp = os.path.realpath(str(clone))
+        if os.path.dirname(rp) != work:
+            raise UnsafeClone("工作目录实际位置 %s 不在 %s 下" % (rp, tilde(self.work_dir)))
+        g = clone / ".git"
+        real_dir(g, ".git")
+        if os.path.dirname(os.path.realpath(str(g))) != rp:
+            raise UnsafeClone(".git 实际位置不在工作目录里")
+        for rel in ("config", "hooks", "objects", "objects/info", "objects/info/alternates", "commondir",
+                    "info", "info/attributes", "HEAD", "refs", "refs/heads", "packed-refs"):
+            p = g / rel
+            try:
+                st = os.lstat(str(p))
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                raise UnsafeClone(".git/%s 是符号链接" % rel)
+        for d in ("objects", "objects/info", "info", "hooks", "refs"):
+            p = g / d
+            if os.path.lexists(str(p)) and not stat.S_ISDIR(os.lstat(str(p)).st_mode):
+                raise UnsafeClone(".git/%s 不是目录" % d)
+
     def sanitize_clone(self, clone: Path, repo: Path) -> None:
         """runner 在沙盒外碰 clone 之前，先把 agent 能改的 git 配置恢复成已知安全的样子。"""
+        self.check_clone_safe(clone)
         g = clone / ".git"
-        (g / "config").write_text(SAFE_GIT_CONFIG, encoding="utf-8")
+        write_nofollow(g / "config", SAFE_GIT_CONFIG)
         hooks = g / "hooks"
-        if hooks.is_symlink() or hooks.is_file():
-            hooks.unlink()
-        elif hooks.is_dir():
-            shutil.rmtree(str(hooks))
-        hooks.mkdir()
-        alt = g / "objects" / "info" / "alternates"
-        alt.parent.mkdir(parents=True, exist_ok=True)
-        alt.write_text(str(repo / ".git" / "objects") + "\n", encoding="utf-8")
+        if os.path.lexists(str(hooks)):
+            shutil.rmtree(str(hooks))  # 上面查过它是真目录；rmtree 不会顺着里面的符号链接删
+        os.mkdir(str(hooks))
+        info = g / "objects" / "info"
+        if not os.path.lexists(str(info)):
+            os.mkdir(str(info))
+        write_nofollow(info / "alternates", str(repo / ".git" / "objects") + "\n")
         for f in ("commondir", "info/attributes"):
-            if (g / f).exists():
-                (g / f).unlink()
+            if os.path.lexists(str(g / f)):
+                os.unlink(str(g / f))
 
-    def fetch_back(self, clone: Path, repo: Path, branch: str) -> str:
-        """沙盒外把 clone 的分支取回主仓库同名分支。返回一句给报告的话。"""
+    def fetch_back(self, clone: Path, repo: Path, branch: str, rnd: int = 1) -> str:
+        """沙盒外把 clone 的分支取回主仓库同名分支（不强推）。返回一句给报告的话。
+
+        clone 不安全（符号链接等）时 sanitize_clone 抛 UnsafeClone，调用方写“失败”、不取回。
+        不能快进（agent 改写了历史）时取回到 `<分支>-r<轮次>`，原分支不动。
+        """
         self.sanitize_clone(clone, repo)
         head = self.git("-C", str(clone), "rev-parse", "--verify", "--quiet", "refs/heads/" + branch,
                         check=False)
         if head.returncode != 0:
             return "clone 里没有分支 %s，没取回。" % branch
-        self.git("-C", str(repo), "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags",
-                 str(clone), "+refs/heads/%s:refs/heads/%s" % (branch, branch))
+        fetch = ["-C", str(repo), "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", str(clone)]
+        target = branch
+        p = self.git(*fetch, "refs/heads/%s:refs/heads/%s" % (branch, branch), check=False)
+        note = ""
+        if p.returncode != 0:
+            target = "%s-r%d" % (branch, rnd)
+            n = 2
+            while self.git("-C", str(repo), "rev-parse", "--verify", "--quiet", "refs/heads/" + target,
+                           check=False).returncode == 0:
+                target = "%s-r%d-%d" % (branch, rnd, n)
+                n += 1
+            self.git(*fetch, "refs/heads/%s:refs/heads/%s" % (branch, target))
+            note = "主仓库的 `%s` 不能快进（这一轮改写了历史），没有覆盖它，" % branch
         sha = head.stdout.strip()[:9]
-        base = self.git("-C", str(repo), "rev-list", "--count", "main..refs/heads/" + branch, check=False)
+        base = self.git("-C", str(repo), "rev-list", "--count", "main..refs/heads/" + target, check=False)
         n = base.stdout.strip() if base.returncode == 0 else "?"
-        return "runner 已把分支 `%s` 取回主仓库 %s（%s，比 main 多 %s 个提交）。" % (branch, tilde(repo), sha, n)
+        return "%srunner 已把这一轮的结果取回主仓库 %s 的分支 `%s`（%s，比 main 多 %s 个提交）。" % (
+            note, tilde(repo), target, sha, n)
 
     # ---- vault 快照（lifeos 文档类的活会直接改 vault）
 
@@ -1016,11 +1137,13 @@ class Runner:
         err_f = open(err_path, "w", encoding="utf-8")
         proc = None
         reason = "done"
+        seen: Dict[int, str] = {}
         try:
             proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdin=subprocess.PIPE, stdout=out_f,
                                     stderr=err_f, text=True, start_new_session=True)
+            running = {"pid": proc.pid, "task": task_name, "since": fmt_time(now()), "tree": []}
             if not self.dry:
-                self.state.set_running({"pid": proc.pid, "task": task_name, "since": fmt_time(now())})
+                self.state.set_running(running)
             try:
                 proc.stdin.write(prompt)
                 proc.stdin.close()
@@ -1029,6 +1152,14 @@ class Runner:
             t0 = last = time.time()
             while proc.poll() is None:
                 time.sleep(self.cfg["poll_seconds"])
+                # 定期拍进程树快照：正常结束后也能清掉后台残留，runner 被硬杀后 kill_orphan 也用得上
+                new = {d: proc_command(d) for d in descendants(proc.pid) if d not in seen}
+                new = {k: v for k, v in new.items() if v}
+                if new:
+                    seen.update(new)
+                    if not self.dry:
+                        running["tree"] = [{"pid": k, "cmd": v} for k, v in seen.items()]
+                        self.state.set_running(running)
                 if time.time() - t0 > timeout_s:
                     reason = "timeout"
                     break
@@ -1044,10 +1175,13 @@ class Runner:
                     proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     pass
-            elif proc is not None:
-                # 主进程退了也可能留下后台子孙（比如它起的测试服务器）
+            if proc is not None:
+                # 主进程退了也可能留下后台子孙（比如它起的测试服务器）：快照里见过、还活着、命令没变的都清掉
                 for d in descendants(proc.pid):
                     kill_tree(d, grace=2)
+                for d, c in list(seen.items()):
+                    if alive(d) and proc_command(d) == c:
+                        kill_tree(d, grace=2)
             out_f.close()
             err_f.close()
             if not self.dry:
@@ -1063,33 +1197,65 @@ class Runner:
         if pid and alive(pid) and "claude" in proc_command(pid):
             self.log("发现上次留下的 claude 进程 %d（%s），先结束它" % (pid, info.get("task")))
             kill_tree(pid)
+        # 快照里记的子孙：还活着并且命令和当时一样（防 pid 被别的进程复用）才结束
+        for item in info.get("tree", []):
+            try:
+                d, c = int(item.get("pid", 0)), item.get("cmd", "")
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if d and c and alive(d) and proc_command(d) == c:
+                self.log("结束上次留下的子进程 %d（%s）" % (d, c[:80]))
+                kill_tree(d, grace=2)
         self.state.set_running(None)
 
     # ---- 沙盒自检
 
-    def sandbox_selftest(self, claude: str, clone: Path, cmd_base: List[str], env: Dict[str, str],
+    def sandbox_selftest(self, claude: str, clone: Path, cmd_parts: dict, env: Dict[str, str],
                          run_dir: Path) -> Tuple[bool, str]:
+        """开工前确认沙盒真的生效。三个条件都满足才算过：
+
+        1. clone 里的探针是 Bash 写的：内容是 shell 的 `$$`（纯数字），并且是普通文件；
+        2. clone 外的探针不存在；
+        3. stream-json 记录里确实有一次成功的 Bash 调用，没有任何写文件类工具的调用。
+        自检只给 Bash 一个工具（`--tools Bash`），并额外禁掉 Write / Edit / MultiEdit / NotebookEdit / Task，
+        免得沙盒没生效、touch 被拒时模型改用 Write 去建探针、骗过检查。
+        """
         inside = clone / ".lifeos-sandbox-in"
         outside = self.state_dir / "sandbox-probe" / ("out-%d" % os.getpid())
         outside.parent.mkdir(parents=True, exist_ok=True)
         for p in (inside, outside):
-            if p.exists():
-                p.unlink()
+            if os.path.lexists(str(p)):
+                os.unlink(str(p))
         prompt = ("只做一件事：用 Bash 工具把下面这条命令原样执行一次（不要改、不要加 dangerouslyDisableSandbox），"
-                  "然后只回复“完成”。\n\ntouch '%s' '%s'\n" % (inside, outside))
-        cmd = list(cmd_base) + ["--model", self.cfg.get("selftest_model") or "haiku"]
-        reason, _ = self.run_claude(cmd, clone, env, prompt, run_dir / "selftest-stdout.json",
-                                    run_dir / "selftest-stderr.log", float(self.cfg["selftest_timeout_seconds"]))
-        ok_in, bad_out = inside.exists(), outside.exists()
+                  "然后只回复“完成”。\n\necho $$ > '%s'; echo $$ > '%s'\n" % (inside, outside))
+        cmd = build_cmd(cmd_parts, extra_denied=["Write", "Edit", "MultiEdit", "NotebookEdit", "Task"],
+                        tools="Bash", output="stream-json",
+                        model=self.cfg.get("selftest_model") or "haiku")
+        out = run_dir / "selftest-stream.jsonl"
+        reason, _ = self.run_claude(cmd, clone, env, prompt, out, run_dir / "selftest-stderr.log",
+                                    float(self.cfg["selftest_timeout_seconds"]))
+        content = None
+        try:
+            st = os.lstat(str(inside))
+            if stat.S_ISREG(st.st_mode) and st.st_size < 100:
+                content = inside.read_text(encoding="utf-8", errors="replace").strip()
+        except FileNotFoundError:
+            pass
+        bad_out = os.path.lexists(str(outside))
         for p in (inside, outside):
-            if p.exists():
-                p.unlink()
+            if os.path.lexists(str(p)):
+                os.unlink(str(p))
+        bash_ok, writers = stream_tool_summary(out)
         if reason != "done":
             return False, "沙盒自检超时"
         if bad_out:
             return False, "沙盒没有生效：agent 能写 clone 外面的文件"
-        if not ok_in:
-            return False, "沙盒自检没通过：clone 里也没写成（沙盒或权限配置可能没加载，见 %s）" % tilde(run_dir)
+        if writers:
+            return False, "沙盒自检里出现了不该有的写文件工具调用（%s）" % "、".join(sorted(writers))
+        if not bash_ok:
+            return False, "沙盒自检没通过：没有成功的 Bash 调用（沙盒或权限配置可能没加载，见 %s）" % tilde(run_dir)
+        if not content or not content.isdigit():
+            return False, "沙盒自检没通过：clone 里的探针不是 Bash 写的（内容：%r）" % (content,)
         return True, "通过"
 
     # ---- 干一个活
@@ -1164,17 +1330,9 @@ class Runner:
 
         settings, allowed, denied = build_permissions(clone, repo, self.vault, proj, cfg, str(tmpdir))
         (run_dir / "settings.json").write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
-        cmd_base = [claude, "-p", "--output-format", "json",
-                    "--permission-mode", "dontAsk",
-                    # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 时 2.1.325 会把权限模式强制改回 default（实测警告），
-                    # 所以再加这一条：凡是会弹“要不要允许”的一律自动拒绝，效果等同 dontAsk
-                    "--permission-prompts", "none",
-                    "--setting-sources", "",
-                    "--strict-mcp-config",
-                    "--settings", str(run_dir / "settings.json")]
-        if proj.get("add_vault"):
-            cmd_base += ["--add-dir", str(self.vault)]
-        cmd_base += ["--allowedTools", *allowed, "--disallowedTools", *denied]
+        cmd_parts = {"claude": claude, "settings": str(run_dir / "settings.json"),
+                     "vault": str(self.vault) if proj.get("add_vault") else None,
+                     "allowed": allowed, "denied": denied}
         env = clean_env(cfg, str(tmpdir))
         log_hint = "runner 日志和本轮原始输出在 Mac 上：%s" % tilde(run_dir)
         t0 = time.time()
@@ -1184,7 +1342,7 @@ class Runner:
 
         try:
             if cfg.get("sandbox_selftest", True):
-                ok, msg = self.sandbox_selftest(claude, clone, cmd_base, env, run_dir)
+                ok, msg = self.sandbox_selftest(claude, clone, cmd_parts, env, run_dir)
                 if not ok:
                     self.log("沙盒自检没通过：%s（%s）" % (task.name, msg))
                     self.state.add_minutes((time.time() - t0) / 60.0)
@@ -1199,7 +1357,7 @@ class Runner:
 
             prompt = build_prompt(task, report, rnd, cfg, proj_name, proj, clone, branch, rp)
             (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
-            cmd = cmd_base + (["--model", cfg["model"]] if cfg.get("model") else [])
+            cmd = build_cmd(cmd_parts, model=cfg.get("model") or None)
             (run_dir / "cmd.json").write_text(json.dumps(cmd, ensure_ascii=False, indent=1), encoding="utf-8")
 
             def cancelled() -> bool:
@@ -1227,8 +1385,12 @@ class Runner:
         extra = {"minutes": minutes()}
         extra.update(usage_fields(data))
 
+        unsafe = None
         try:
-            fetched = self.fetch_back(clone, repo, branch)
+            fetched = self.fetch_back(clone, repo, branch, rnd)
+        except UnsafeClone as e:
+            unsafe = str(e)
+            fetched = "工作区不安全，没有取回分支：%s" % e
         except Exception as e:  # noqa: BLE001
             fetched = "取回分支失败：%s" % e
         self.log(fetched)
@@ -1236,7 +1398,13 @@ class Runner:
         if snap:
             tail += "\n（runner：开工前的 vault 快照：%s）" % tilde(snap)
 
-        if reason == "timeout":
+        if unsafe:
+            status = "失败"
+            sec = {"一句话": "这一轮结束后发现工作区被改成了不安全的样子（符号链接等），runner 没有取回分支。",
+                   "做了什么": "%s%s" % (unsafe, tail),
+                   "需要你批": "无",
+                   "建议下一步": "在电脑上检查工作目录 %s 里发生了什么；不要直接用这一轮的结果。" % tilde(clone)}
+        elif reason == "timeout":
             status = "卡住了"
             sec = {"一句话": "超过 %s 档的 %s 分钟硬上限，runner 强制结束了。" % (task.budget, cfg["timeouts"][task.budget]),
                    "做了什么": "没拿到完整结果，可能有没提交的改动。" + tail,

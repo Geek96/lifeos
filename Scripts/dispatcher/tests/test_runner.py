@@ -481,6 +481,124 @@ class E2ETests(unittest.TestCase):
         self.assertTrue((dest / "报告" / "2026-11-20 1000 重名 (2).md").exists())
         self.assertEqual((dest / "报告" / name).read_text(), "别的报告")
 
+    # ---- 审查第二轮后加的
+
+    def _main_git_state(self):
+        g = self.repo / ".git"
+        return (g / "config").read_text(), sorted(os.listdir(str(g / "hooks"))), \
+            os.path.exists(str(g / "objects/info/alternates"))
+
+    def test_attack_git_symlink_to_main_repo(self):
+        before = self._main_git_state()
+        write_task(self.tasks, "atk1")
+        self.mode({"attack": "gitlink", "target": str(self.repo / ".git"), "result": "## 一句话\n好了"})
+        self.run_cycle()
+        rep = self.report("atk1")
+        self.assertEqual(rep.status, "失败")
+        self.assertIn("没有取回分支", rep.body)
+        self.assertEqual(self._main_git_state(), before)  # 主仓库的 config / hooks / alternates 都没被动
+
+    def test_attack_config_symlink_to_other_file(self):
+        victim = Path(self.tmp.name) / "重要文件.txt"
+        victim.write_text("别动我")
+        write_task(self.tasks, "atk2")
+        self.mode({"attack": "configlink", "target": str(victim), "result": "## 一句话\n好了"})
+        self.run_cycle()
+        self.assertEqual(victim.read_text(), "别动我")
+        rep = self.report("atk2")
+        self.assertEqual(rep.status, "失败")
+        self.assertIn("符号链接", rep.body)
+
+    def test_reuse_refuses_symlinked_git(self):
+        write_task(self.tasks, "atk3")
+        self.run_cycle()
+        clone = Path(os.path.expanduser(self.report("atk3").fm["worktree"]))
+        os.rename(str(clone / ".git"), str(clone / ".git.bak"))
+        os.symlink(str(self.repo / ".git"), str(clone / ".git"))
+        before = self._main_git_state()
+        write_task(self.tasks, "atk3", reply="- 12-07 16:40 继续")
+        self.run_cycle()
+        self.assertEqual(self.report("atk3").status, "失败")
+        self.assertEqual(self._main_git_state(), before)
+
+    def test_selftest_cannot_be_fooled_by_write_tool(self):
+        for how in ("write_fallback", "write_digits"):
+            self.mode({"sandbox": how, "result": "## 一句话\n不该跑到这里"})
+            write_task(self.tasks, "wf-" + how)
+            self.run_cycle()
+            rep = self.report("wf-" + how)
+            self.assertEqual(rep.status, "卡住了", how)
+            self.assertNotIn("不该跑到这里", rep.body)
+        argv = json.loads(Path(str(self.stub_mode).replace(".json", ".selftest-argv.json")).read_text())
+        self.assertEqual(argv[argv.index("--tools") + 1], "Bash")
+        denied = argv[argv.index("--disallowedTools"):]
+        for t in ("Write", "Edit", "MultiEdit", "NotebookEdit", "Task"):
+            self.assertIn(t, denied)
+        self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
+
+    def test_stream_tool_summary(self):
+        p = Path(self.tmp.name) / "s.jsonl"
+        p.write_text("\n".join(json.dumps(e) for e in [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Bash"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "is_error": True}]}},
+        ]))
+        self.assertEqual(runner.stream_tool_summary(p), (False, set()))
+
+    def test_non_fast_forward_goes_to_round_branch(self):
+        name = "2026-12-07 1700 改写"
+        sid = runner.Task(write_task(self.tasks, name)).short_id()
+        self.mode({"commit": True, "result": "## 一句话\n第一次"})
+        self.run_cycle()
+        g = ["git", "-C", str(self.repo)]
+        first = subprocess.run(g + ["rev-parse", "dispatch/" + sid], capture_output=True, text=True).stdout.strip()
+        self.mode({"rewrite": True, "commit": True, "commit_file": "other.txt", "result": "## 一句话\n改写了"})
+        write_task(self.tasks, name, reply="- 12-07 17:30 重来")
+        self.run_cycle()
+        rep = self.report(name)
+        self.assertEqual(rep.status, "有报告", rep.body)
+        # 原分支不被强推覆盖；这一轮的结果在 -r2
+        self.assertEqual(subprocess.run(g + ["rev-parse", "dispatch/" + sid], capture_output=True, text=True).stdout.strip(), first)
+        r2 = subprocess.run(g + ["rev-parse", "--verify", "dispatch/%s-r2" % sid], capture_output=True, text=True)
+        self.assertEqual(r2.returncode, 0)
+        self.assertIn("不能快进", rep.body)
+        self.assertIn("dispatch/%s-r2" % sid, rep.body)
+
+    def test_broken_clone_is_rebuilt_on_reuse(self):
+        name = "2026-12-07 1800 坏了"
+        write_task(self.tasks, name)
+        self.mode({"commit": True, "result": "## 一句话\n提交了"})
+        self.run_cycle()
+        clone = Path(os.path.expanduser(self.report(name).fm["worktree"]))
+        head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        # clone 的分支指向一个不存在的对象 → fsck 不过（对象本身已经取回主仓库，删对象 fsck 还能经 alternates 找到）
+        sid = runner.Task(self.tasks / (name + ".md")).short_id()
+        (clone / ".git/refs/heads/dispatch" / sid).write_text("0123456789abcdef0123456789abcdef01234567\n")
+        self.mode({"result": "## 一句话\n第二轮"})
+        write_task(self.tasks, name, reply="- 12-07 18:30 继续")
+        self.run_cycle()
+        self.assertEqual(self.report(name).status, "有报告")
+        self.assertTrue(list(clone.parent.glob(clone.name + ".broken-*")))
+        # 重建的 clone 从主仓库取回的分支接着做
+        self.assertEqual(subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(), head)
+
+    def test_background_child_is_cleaned_after_normal_exit(self):
+        pidfile = Path(self.tmp.name) / "child.pid"
+        self.mode({"bg_child": str(pidfile), "result": "## 一句话\n好了"})
+        write_task(self.tasks, "bg")
+        self.run_cycle()
+        child = int(pidfile.read_text())
+        time.sleep(0.3)
+        self.assertFalse(runner.alive(child))
+
+    def test_kill_orphan_uses_tree_snapshot(self):
+        orphan = subprocess.Popen(["sleep", "61"], start_new_session=True)
+        r = runner.Runner(self.cfg, echo=False)
+        r.state.set_running({"pid": 999999, "task": "x",
+                             "tree": [{"pid": orphan.pid, "cmd": runner.proc_command(orphan.pid)}]})
+        r.kill_orphan()
+        orphan.wait(timeout=10)
+        self.assertNotIn("running", r.state.data)
+
 
 class MiscTests(unittest.TestCase):
     def test_host_allowed(self):
