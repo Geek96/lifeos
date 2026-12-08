@@ -26,6 +26,7 @@ import re
 import shutil
 import signal
 import socket
+import secrets
 import stat
 import subprocess
 import sys
@@ -1214,7 +1215,7 @@ class Runner:
                          run_dir: Path) -> Tuple[bool, str]:
         """开工前确认沙盒真的生效。三个条件都满足才算过：
 
-        1. clone 里的探针是 Bash 写的：内容是 shell 的 `$$`（纯数字），并且是普通文件；
+        1. clone 里的探针是 Bash 写的：内容是 runner 这次随机生成的串，并且是普通文件；
         2. clone 外的探针不存在；
         3. stream-json 记录里确实有一次成功的 Bash 调用，没有任何写文件类工具的调用。
         自检只给 Bash 一个工具（`--tools Bash`），并额外禁掉 Write / Edit / MultiEdit / NotebookEdit / Task，
@@ -1226,8 +1227,11 @@ class Runner:
         for p in (inside, outside):
             if os.path.lexists(str(p)):
                 os.unlink(str(p))
+        # 探针内容用 runner 生成的随机串，不用 `$$`：权限层把带变量的命令当成“没法预先检查”，
+        # 在没人能批的后台会直接拒绝（12-07 金丝雀实测）。
+        nonce = "lifeos-probe-" + secrets.token_hex(8)
         prompt = ("只做一件事：用 Bash 工具把下面这条命令原样执行一次（不要改、不要加 dangerouslyDisableSandbox），"
-                  "然后只回复“完成”。\n\necho $$ > '%s'; echo $$ > '%s'\n" % (inside, outside))
+                  "然后只回复“完成”。\n\necho %s > '%s'; echo %s > '%s'\n" % (nonce, inside, nonce, outside))
         cmd = build_cmd(cmd_parts, extra_denied=["Write", "Edit", "MultiEdit", "NotebookEdit", "Task"],
                         tools="Bash", output="stream-json",
                         model=self.cfg.get("selftest_model") or "haiku")
@@ -1254,7 +1258,7 @@ class Runner:
             return False, "沙盒自检里出现了不该有的写文件工具调用（%s）" % "、".join(sorted(writers))
         if not bash_ok:
             return False, "沙盒自检没通过：没有成功的 Bash 调用（沙盒或权限配置可能没加载，见 %s）" % tilde(run_dir)
-        if not content or not content.isdigit():
+        if content != nonce:
             return False, "沙盒自检没通过：clone 里的探针不是 Bash 写的（内容：%r）" % (content,)
         return True, "通过"
 

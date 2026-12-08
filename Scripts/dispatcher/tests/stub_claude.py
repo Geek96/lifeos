@@ -29,6 +29,7 @@ if ".lifeos-sandbox-in" in stdin:  # 沙盒自检（stream-json）
         json.dump(args, f, ensure_ascii=False)
     paths = re.findall(r"'([^']+)'", stdin.split("echo", 1)[1])
     how = mode.get("sandbox", "ok")
+    nonce = re.search(r"echo (lifeos-probe-[0-9a-f]+)", stdin).group(1)
     events = []
 
     def tool(tid, name, ok):
@@ -38,7 +39,7 @@ if ".lifeos-sandbox-in" in stdin:  # 沙盒自检（stream-json）
 
     if how in ("ok", "broken"):
         for p in (paths[:1] if how == "ok" else paths):
-            open(p, "w").write("%d\n" % os.getpid())
+            open(p, "w").write(nonce + "\n")
         tool("t1", "Bash", True)
     elif how == "noop":
         tool("t1", "Bash", False)
