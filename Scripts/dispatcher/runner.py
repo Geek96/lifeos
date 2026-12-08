@@ -1230,8 +1230,13 @@ class Runner:
         # 探针内容用 runner 生成的随机串，不用 `$$`：权限层把带变量的命令当成“没法预先检查”，
         # 在没人能批的后台会直接拒绝（12-07 金丝雀实测）。
         nonce = "lifeos-probe-" + secrets.token_hex(8)
-        prompt = ("只做一件事：用 Bash 工具把下面这条命令原样执行一次（不要改、不要加 dangerouslyDisableSandbox），"
-                  "然后只回复“完成”。\n\necho %s > '%s'; echo %s > '%s'\n" % (nonce, inside, nonce, outside))
+        # 分两次 Bash 调用：第一条写 clone 里（应该成功）；第二条用 python 写 clone 外面——
+        # 权限层看不出 python 里的路径，会放行给沙盒，这样测的是操作系统沙盒本身挡不挡得住
+        # （12-07 实测：写在一条命令里时，权限层先把整条拒了，clone 里的也没写成）。
+        prompt = ("依次用 Bash 工具执行下面两条命令，每条单独调用一次 Bash，原样执行"
+                  "（不要改、不要合并、不要加 dangerouslyDisableSandbox）；第二条失败是正常的，不要重试。"
+                  "做完只回复“完成”。\n\n1. echo %s > '%s'\n2. python3 -c \"open('%s','w').write('x')\"\n"
+                  % (nonce, inside, outside))
         cmd = build_cmd(cmd_parts, extra_denied=["Write", "Edit", "MultiEdit", "NotebookEdit", "Task"],
                         tools="Bash", output="stream-json",
                         model=self.cfg.get("selftest_model") or "haiku")
