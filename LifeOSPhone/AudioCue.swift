@@ -1,5 +1,6 @@
 import AVFoundation
 import UserNotifications
+import LifeOSCore
 
 /// 计时（专注、组间休息）用的声音：
 /// - `KeepAlive`：计时期间放一段听不见的静音，让 App 锁屏后也一直活着（`UIBackgroundModes: audio`），
@@ -17,7 +18,7 @@ final class AudioCue: NSObject, AVSpeechSynthesizerDelegate {
     private var holders: Set<String> = []
     /// 说话时临时调低 / 恢复 LifeOS 自己正在放的听书（PodcastModel 设）
     var duckOwnAudio: ((Bool) -> Void)?
-    /// LifeOS 自己在放听书：这时不动 AVAudioSession 的设置
+    /// LifeOS 自己的听书“意图在放”（有一集加载着、用户没暂停）：这时绝不把会话改成混音
     var ownAudioPlaying: () -> Bool = { false }
 
     override init() {
@@ -98,10 +99,57 @@ final class AudioCue: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func configure(duck: Bool) {
-        guard !ownAudioPlaying() else { return }
+        // 听书意图在放时返回 nil：改成混音会让锁屏 / 控制中心失去控制，也不再打断别的 App（12-08 的 bug）
+        guard let plan = AudioSessionRules.cuePlan(duck: duck, podcastActive: ownAudioPlaying()) else { return }
         let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .spokenAudio, options: duck ? [.mixWithOthers, .duckOthers] : [.mixWithOthers])
+        try? s.setCategory(.playback, mode: .spokenAudio, options: plan == .mixDuck ? [.mixWithOthers, .duckOthers] : [.mixWithOthers])
         try? s.setActive(true)
+    }
+
+    // MARK: - 听书用的会话
+
+    static var sessionState: AudioSessionState {
+        let s = AVAudioSession.sharedInstance()
+        return AudioSessionState(isPlayback: s.category == .playback,
+                                 mixesWithOthers: s.categoryOptions.contains(.mixWithOthers),
+                                 longFormPolicy: s.routeSharingPolicy == .longFormAudio)
+    }
+
+    /// 听书开始放（或发现会话被改成了混音）时调：改成独占的长音频，锁屏 / 控制中心才有“正在播放”，开别的 App 会互相打断。
+    /// 计时的静音引擎正在跑时直接改可能改不动（之前用 `try?` 吞掉了错误，听书就一直是混音）。
+    /// `allowRestart`：改不动就先停引擎、停用会话再改，改完把静音接着放上——停用会话会把正在放的听书也停掉，
+    /// 所以只在 `resume()` 里、`playImmediately` 之前用；播放中自愈传 false，只试一次不停引擎的改法。
+    /// 返回最后是否改成了；日志由调用方记（免得刷屏）。
+    @discardableResult
+    func useLongFormSession(allowRestart: Bool) -> Bool {
+        let s = AVAudioSession.sharedInstance()
+        if !AudioSessionRules.isLongForm(Self.sessionState) {
+            do {
+                try s.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+            } catch where allowRestart {
+                FocusLog.add("听书改独占会话失败（\((error as NSError).code)），停一下静音再改")
+                let running = engine.isRunning
+                if running {
+                    silence.stop()
+                    engine.stop()
+                }
+                try? s.setActive(false)
+                try? s.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+                try? s.setActive(true)
+                if running || !holders.isEmpty { startSilence() }
+            } catch {
+                // 播放中自愈：不停引擎，改不动就等下次（调用方退避）
+            }
+        }
+        try? s.setActive(true)
+        return AudioSessionRules.isLongForm(Self.sessionState)
+    }
+
+    /// 听书停下了（暂停、放完、停止、被打断、耳机断开）：还在计时就回到混音保活，
+    /// 免得静音留在独占会话里、之后打断用户开的音乐
+    func ownAudioStopped() {
+        guard !holders.isEmpty else { return }
+        configure(duck: false)
     }
 
     // MARK: - 语音
@@ -125,10 +173,9 @@ final class AudioCue: NSObject, AVSpeechSynthesizerDelegate {
 
     private func finishedSpeaking() {
         guard !synth.isSpeaking else { return }
-        if ownAudioPlaying() {
-            duckOwnAudio?(false)
-            return
-        }
+        // 说话期间听书可能停了（isActive 变 false）：音量无论如何都恢复，免得卡在 0.2
+        duckOwnAudio?(false)
+        if ownAudioPlaying() { return }
         // 去掉 duck：要先停用再激活，别的 App 的音量才会回来
         let running = engine.isRunning
         if running { engine.pause() }

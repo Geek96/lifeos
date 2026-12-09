@@ -2104,3 +2104,176 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
         #expect(try String(contentsOf: dup.projectsDir.appendingPathComponent("p2.md"), encoding: .utf8) == one)
     }
 }
+
+@Suite struct AudioSessionRulesTests {
+    private let mixed = AudioSessionState(isPlayback: true, mixesWithOthers: true, longFormPolicy: false)
+    private let longForm = AudioSessionState(isPlayback: true, mixesWithOthers: false, longFormPolicy: true)
+
+    /// 12-08 的 bug：开着专注 / 休息计时放听书，计时那边把会话改成混音 → 锁屏没控制、和音乐 App 一起响
+    @Test func cueNeverMixesWhilePodcastActive() {
+        #expect(AudioSessionRules.cuePlan(duck: false, podcastActive: true) == nil)
+        #expect(AudioSessionRules.cuePlan(duck: true, podcastActive: true) == nil)
+    }
+
+    @Test func cueKeepsTimerBehaviourWhenPodcastIdle() {
+        #expect(AudioSessionRules.cuePlan(duck: false, podcastActive: false) == .mix)
+        #expect(AudioSessionRules.cuePlan(duck: true, podcastActive: false) == .mixDuck)
+    }
+
+    @Test func longFormDetection() {
+        #expect(AudioSessionRules.isLongForm(longForm))
+        #expect(!AudioSessionRules.isLongForm(mixed))
+        // 策略对了但还带着混音也不算（只看类别和策略会漏掉）
+        #expect(!AudioSessionRules.isLongForm(AudioSessionState(isPlayback: true, mixesWithOthers: true, longFormPolicy: true)))
+        #expect(!AudioSessionRules.isLongForm(AudioSessionState(isPlayback: false, mixesWithOthers: false, longFormPolicy: true)))
+    }
+
+    @Test func repairOnlyWhenPodcastActiveAndSessionWrong() {
+        #expect(AudioSessionRules.needsRepair(podcastActive: true, state: mixed))
+        #expect(!AudioSessionRules.needsRepair(podcastActive: true, state: longForm))
+        #expect(!AudioSessionRules.needsRepair(podcastActive: false, state: mixed))  // 没在放：计时的混音保持
+    }
+}
+
+@Suite struct PodcastIntentTests {
+    private let t0 = Date(timeIntervalSince1970: 1000)
+
+    private func playing() -> PodcastIntent {
+        var i = PodcastIntent()
+        i.handle(.play(now: t0))
+        return i
+    }
+
+    @Test func activeRightAfterPlayEvenIfPlayerStillPaused() {
+        let i = playing()
+        // 刚按播放、播放器状态还没跟上：立即算在放
+        #expect(i.isActive(hasEpisode: true, playerPaused: true, now: t0.addingTimeInterval(0.5)))
+        #expect(i.isActive(hasEpisode: true, playerPaused: false, now: t0.addingTimeInterval(600)))
+        #expect(!i.isActive(hasEpisode: false, playerPaused: false, now: t0))
+    }
+
+    @Test func userPauseStopsIntent() {
+        var i = playing()
+        let r1 = i.handle(.pause)
+        #expect(r1)
+        #expect(!i.isActive(hasEpisode: true, playerPaused: false, now: t0))
+        let r2 = i.handle(.pause)
+        #expect(!r2)  // 已经停了：不再报“刚停”
+    }
+
+    /// 审查【挡】：耳机断开等被动停止不走 pause()，意图不能一直算在放，否则之后开专注静音会在独占会话里启动、打断音乐
+    @Test func routeLostStopsIntent() {
+        var i = playing()
+        let r3 = i.handle(.routeLost)
+        #expect(r3)
+        #expect(!i.wantsPlaying)
+        #expect(!i.isActive(hasEpisode: true, playerPaused: true, now: t0.addingTimeInterval(60)))
+    }
+
+    @Test func passivelyPausedPlayerIsNotActiveAfterGrace() {
+        var i = playing()
+        // 【挡】的守卫：没有任何通知、播放器自己停了（比如文件加载失败）：过了宽限期就不算在放
+        #expect(!i.isActive(hasEpisode: true, playerPaused: true, now: t0.addingTimeInterval(PodcastIntent.grace + 0.1)))
+        let inGrace = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(1)))
+        #expect(!inGrace)  // 宽限期内不报
+        let first = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(3)))
+        #expect(first)  // isActive 刚变 false：报一次“刚停”
+        let again = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(4)))
+        #expect(!again)  // 只报一次
+        #expect(i.wantsPlaying)  // tick 不改意图
+        #expect(!i.isActive(hasEpisode: true, playerPaused: true, now: t0.addingTimeInterval(4)))
+        let pausedAfter = i.handle(.pause)
+        #expect(!pausedAfter)  // 已经报过，不重复
+    }
+
+    /// 第二轮建议 1：tick 比打断通知先到也不能丢掉“打断前在放”，来电挂断后要接着放
+    @Test func tickBeforeInterruptionStillResumes() {
+        var i = playing()
+        _ = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(PodcastIntent.grace + 1)))
+        let began = i.handle(.interruptionBegan)
+        #expect(!began)  // tick 已经报过“刚停”
+        let resume = i.interruptionEnded(shouldResume: true)
+        #expect(resume)
+    }
+
+    @Test func passiveStopReportedAgainAfterPlayingResumes() {
+        var i = playing()
+        _ = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(3)))
+        _ = i.handle(.tick(playerPaused: false, now: t0.addingTimeInterval(4)))  // 又放起来了
+        let second = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(5)))
+        #expect(second)
+    }
+
+    @Test func tickWhilePlayingKeepsIntent() {
+        var i = playing()
+        let r6 = i.handle(.tick(playerPaused: false, now: t0.addingTimeInterval(300)))
+        #expect(!r6)
+        #expect(i.wantsPlaying)
+    }
+
+    /// 建议 4：打断结束只把打断前在放的接着放，用户自己暂停的不放起来
+    @Test func interruptionResumesOnlyIfWasPlaying() {
+        var i = playing()
+        let r7 = i.handle(.interruptionBegan)
+        #expect(r7)
+        #expect(!i.wantsPlaying)
+        let r8 = i.interruptionEnded(shouldResume: true)
+        #expect(r8)
+
+        var paused = playing()
+        paused.handle(.pause)
+        paused.handle(.interruptionBegan)
+        let r9 = paused.interruptionEnded(shouldResume: true)
+        #expect(!r9)
+
+        var noResume = playing()
+        noResume.handle(.interruptionBegan)
+        let r10 = noResume.interruptionEnded(shouldResume: false)
+        #expect(!r10)
+    }
+
+    @Test func pauseDuringInterruptionCancelsAutoResume() {
+        var i = playing()
+        i.handle(.interruptionBegan)
+        i.handle(.pause)
+        let r11 = i.interruptionEnded(shouldResume: true)
+        #expect(!r11)
+    }
+
+    @Test func doubleInterruptionBeganKeepsResumeFlag() {
+        var i = playing()
+        i.handle(.interruptionBegan)
+        i.handle(.interruptionBegan)
+        let r12 = i.interruptionEnded(shouldResume: true)
+        #expect(r12)
+    }
+
+    @Test func finishedKeepsIntentOnlyWhenNextEpisodeFollows() {
+        var a = playing()
+        let r13 = a.handle(.finished(hasNext: true))
+        #expect(!r13)
+        #expect(a.wantsPlaying)
+        var b = playing()
+        let r14 = b.handle(.finished(hasNext: false))
+        #expect(r14)
+        var c = playing()
+        let r15 = c.handle(.sleepFired)
+        #expect(r15)
+    }
+
+    /// 建议 3 的守卫：每种停下都要报“刚停”，App 才会让计时回到混音
+    @Test func everyStopReportsTransition() {
+        for e: PodcastIntent.Event in [.pause, .stop, .interruptionBegan, .routeLost, .passiveStop, .sleepFired, .finished(hasNext: false)] {
+            var i = playing()
+            let stopped = i.handle(e)
+            #expect(stopped, "\(e)")
+        }
+    }
+
+    @Test func repairBackoffGrows() {
+        #expect(AudioSessionRules.repairBackoff(failures: 0) == 5)
+        #expect(AudioSessionRules.repairBackoff(failures: 1) == 30)
+        #expect(AudioSessionRules.repairBackoff(failures: 2) == 120)
+        #expect(AudioSessionRules.repairBackoff(failures: 9) == 120)
+    }
+}

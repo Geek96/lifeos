@@ -33,6 +33,13 @@ final class PodcastModel {
 
     private(set) var current: PodcastEpisode?
     private(set) var isPlaying = false
+    /// 用户想不想让它放着（`LifeOSCore` 的 `PodcastIntent`）。和 `isPlaying` 分开：`isPlaying` 跟着播放器状态走、给界面看；
+    /// 计时那边改音频会话前看的是 `isActive`，按播放的一刻就算在放，被系统停掉的（耳机断开、加载失败）过了宽限期不算
+    @ObservationIgnored private var intent = PodcastIntent()
+    /// 听书意图在放（有一集加载着、用户想放、播放器真在放或刚按播放）
+    var isActive: Bool {
+        intent.isActive(hasEpisode: current != nil, playerPaused: (player?.timeControlStatus ?? .paused) == .paused, now: Date())
+    }
     private(set) var position: TimeInterval = 0
     /// seek 还没完成时挡掉旧读数
     @ObservationIgnored private var seekFilter = PodcastSeekFilter()
@@ -80,6 +87,10 @@ final class PodcastModel {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var lastSaved = Date.distantPast
+    /// 播放中自愈会话：连续失败几次（退避 5 秒 → 30 秒 → 2 分钟）、下次什么时候再试、这段播放记过日志没有
+    @ObservationIgnored private var repairFailures = 0
+    @ObservationIgnored private var nextRepair = Date.distantPast
+    @ObservationIgnored private var repairLogged = false
 
     init() {
         let saved = UserDefaults.standard.float(forKey: Self.rateKey)
@@ -92,8 +103,9 @@ final class PodcastModel {
         }
         setupRemoteCommands()
         observeInterruptions()
+        observeRouteChanges()
         // 组间休息 / 专注到点说话时：自己在放听书就临时调低听书，不去动音频会话
-        AudioCue.shared.ownAudioPlaying = { [weak self] in self?.isPlaying ?? false }
+        AudioCue.shared.ownAudioPlaying = { [weak self] in self?.isActive ?? false }
         AudioCue.shared.duckOwnAudio = { [weak self] duck in self?.player?.volume = duck ? 0.2 : 1 }
     }
 
@@ -173,7 +185,8 @@ final class PodcastModel {
             return
         }
         saveNow()
-        prepareSession()
+        // 先记下意图：换集期间计时那边要改会话时也知道听书在放（会话在下面 resume 里设）
+        intent.handle(.play(now: Date()))
         var p = progress(of: e)
         if p.played || fromStart {
             p.position = 0
@@ -211,16 +224,29 @@ final class PodcastModel {
     }
 
     func resume() {
-        guard let player else { return }
-        prepareSession()
+        guard let player, current != nil else { return }
+        // 意图先置位、再设会话：不等周期回调，计时那边此后绝不会把会话改回混音
+        intent.handle(.play(now: Date()))
+        isPlaying = true
+        repairFailures = 0
+        nextRepair = .distantPast
+        repairLogged = false
+        // 在 playImmediately 之前：这里允许停一下静音引擎、停用会话再改
+        if !AudioCue.shared.useLongFormSession(allowRestart: true) { FocusLog.add("听书会话没改成独占") }
+        player.volume = 1  // 说话时调低过、可能没恢复
         player.defaultRate = rate
         player.playImmediately(atRate: rate)
-        isPlaying = true
         updateNowPlaying()
+        // 宽限期过后补查一次：没放起来（加载失败等）且停着时周期回调可能不再来，计时那边要回到混音
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(PodcastIntent.grace + 0.5))
+            self?.checkPassiveStop()
+        }
     }
 
     func pause() {
         player?.pause()
+        changeIntent(.pause)
         isPlaying = false
         saveNow()
         updateNowPlaying()
@@ -311,6 +337,7 @@ final class PodcastModel {
         player?.replaceCurrentItem(with: nil)
         current = nil
         chapters = []
+        changeIntent(.stop)
         isPlaying = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -388,7 +415,13 @@ final class PodcastModel {
         if let t = seekFilter.accept(player.currentTime().seconds) { position = t }
         let d = item.duration.seconds
         if d.isFinite, d > 0, abs(d - duration) > 0.5 { duration = d }
-        isPlaying = player.timeControlStatus != .paused
+        let playing = player.timeControlStatus != .paused
+        if playing != isPlaying {
+            isPlaying = playing
+            updateNowPlaying()
+        }
+        checkPassiveStop()
+        repairSessionIfNeeded()
         if case .at(let end) = sleep, Date() >= end {
             sleep = .off
             pause()
@@ -408,11 +441,14 @@ final class PodcastModel {
         persist()
         if sleep == .endOfEpisode {
             sleep = .off
+            changeIntent(.sleepFired)
             isPlaying = false
             updateNowPlaying()
             return
         }
-        if let n = autoNext(after: e) {
+        let next = autoNext(after: e)
+        changeIntent(.finished(hasNext: next != nil))
+        if let n = next {
             // 单集循环、或者接上的是听完的那集：play 里会从头放
             if n.id == e.id { current = nil }
             play(n)
@@ -444,13 +480,60 @@ final class PodcastModel {
         }
     }
 
-    /// 每次开始放都重设一次：计时的语音提醒可能把会话改成了和别的 App 混着放
-    private func prepareSession() {
-        let s = AVAudioSession.sharedInstance()
-        if s.category != .playback || s.routeSharingPolicy != .longFormAudio {
-            try? s.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+    /// 播放器自己停了（没有通知的被动停止）且过了宽限期：不改意图（打断通知可能晚到），只在 isActive 刚变 false 时让计时回到混音
+    private func checkPassiveStop() {
+        guard let player, current != nil else { return }
+        changeIntent(.tick(playerPaused: player.timeControlStatus == .paused, now: Date()))
+    }
+
+    /// 改意图；意图刚从“在放”变成“没在放”时，让计时那边回到混音保活
+    private func changeIntent(_ e: PodcastIntent.Event) {
+        if intent.handle(e) { AudioCue.shared.ownAudioStopped() }
+    }
+
+    /// 自愈：意图在放、会话却被改成了混音（锁屏没控制、不打断别的 App），改回独占并刷新“正在播放”。
+    /// 播放中不停引擎（会停掉听书），改不动就退避再试；同一段播放只记一次日志
+    private func repairSessionIfNeeded() {
+        let now = Date()
+        guard now >= nextRepair, AudioSessionRules.needsRepair(podcastActive: isActive, state: AudioCue.sessionState) else { return }
+        let ok = AudioCue.shared.useLongFormSession(allowRestart: false)
+        if !repairLogged {
+            repairLogged = true
+            FocusLog.add(ok ? "听书时会话被改成了混音，改回独占" : "听书时会话被改成了混音，没改回来，稍后再试")
         }
-        try? s.setActive(true)
+        if ok {
+            repairFailures = 0
+            nextRepair = now.addingTimeInterval(AudioSessionRules.repairBackoff(failures: 0))
+            updateNowPlaying()
+        } else {
+            nextRepair = now.addingTimeInterval(AudioSessionRules.repairBackoff(failures: repairFailures + 1))
+            repairFailures += 1
+        }
+    }
+
+    /// 耳机 / 蓝牙断开：播放器会自己停，不走 pause()、也没有打断通知，这里把意图清掉
+    private func observeRouteChanges() {
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
+            guard reason == .oldDeviceUnavailable else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard self.current != nil else { return }
+                // 通知可能比系统停掉播放器先到：等一下确认播放器真停了再清意图（这期间 isActive 已按播放器实时状态判断）
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    guard let self, self.current != nil, let player = self.player else { return }
+                    guard player.timeControlStatus == .paused else {
+                        FocusLog.add("耳机断开了但听书还在放，意图不清")
+                        return
+                    }
+                    self.changeIntent(.routeLost)
+                    self.isPlaying = false
+                    self.saveNow()
+                    self.updateNowPlaying()
+                }
+            }
+        }
     }
 
     private func observeInterruptions() {
@@ -461,10 +544,14 @@ final class PodcastModel {
                 guard let self else { return }
                 switch type {
                 case .began:
+                    // 被来电、别的 App（比如音乐）打断：听书停了，不再算意图在放，计时那边可以照常混音；
+                    // 打断前在不在放记在 intent 里，结束时只把在放的接着放
+                    self.changeIntent(.interruptionBegan)
                     self.isPlaying = false
                     self.saveNow()
                 case .ended:
-                    if options?.contains(.shouldResume) == true, self.current != nil { self.resume() }
+                    let resume = self.intent.interruptionEnded(shouldResume: options?.contains(.shouldResume) == true)
+                    if resume, self.current != nil { self.resume() }
                 default: break
                 }
             }
