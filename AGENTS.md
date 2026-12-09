@@ -149,8 +149,10 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
     `HealthStore.addInferredSleep` 只补那天还没有的一行，不替换。iOS 不让 App 在后台知道锁屏 / 解锁，所以要用户自己设快捷指令自动化（设置页有说明）。
   - 声音：`AudioCue.swift`。计时期间放静音保活（`UIBackgroundModes: audio`，和别的 App 混着放），提醒用中文语音（静音键会关掉系统提示音），
     说话时压低别的 App（duckOthers），LifeOS 自己在放听书时改成临时调低听书音量；
-    听书“意图在放”（`PodcastModel.isActive`：有一集加载着、用户没暂停，按播放的一刻置位，被打断 / 暂停 / 放完停下清掉）时 AudioCue 绝不把会话改成混音（`LifeOSCore/AudioSessionRules.swift` 的 `cuePlan`），
-    听书开始放走 `AudioCue.useLongFormSession`（静音引擎在跑时改不动就先停引擎再改），播放回调里发现会话被改成混音就改回并刷新“正在播放”（`needsRepair`，日志进 `FocusLog`）；本地通知只在 App 被杀时兜底（晚 3 秒，App 活着时先取消）。
+    听书“意图在放”（`PodcastModel.isActive`，状态机是 `LifeOSCore/AudioSessionRules.swift` 的 `PodcastIntent`：按播放的一刻置位；暂停、停止、被打断、耳机断开（`routeChange .oldDeviceUnavailable`）、放完停下、定时关闭清掉；
+    播放器停着且离上次按播放超过 2 秒宽限期也不算）时 AudioCue 绝不把会话改成混音（`AudioSessionRules.cuePlan`）；意图一停、还在计时就 `AudioCue.ownAudioStopped` 回到混音。
+    打断结束只把打断前在放的接着放。`resume()` 在 `playImmediately` 之前走 `AudioCue.useLongFormSession(allowRestart: true)`（静音引擎在跑时改不动就先停引擎、停用会话再改）；
+    播放回调里发现会话被改成混音就不停引擎地改回、刷新“正在播放”，改不动按 5 秒 → 30 秒 → 2 分钟退避，每段播放只记一次 `FocusLog`；本地通知只在 App 被杀时兜底（晚 3 秒，App 活着时先取消）。
     免费 Apple ID 用不了 Screen Time（Family Controls），所以专注不锁别的 App。
 - **购物清单**：vault 通过 Möbius Sync（iPhone 上的 Syncthing 客户端）同步到手机，
   文件夹在 Möbius 里设成“发送和接收”（Send & Receive），手机写的才能同步回电脑。
