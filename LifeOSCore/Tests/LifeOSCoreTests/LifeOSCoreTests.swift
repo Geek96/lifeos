@@ -2172,13 +2172,36 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
 
     @Test func passivelyPausedPlayerIsNotActiveAfterGrace() {
         var i = playing()
-        // 没有任何通知、播放器自己停了（比如文件加载失败）：过了宽限期就不算在放
+        // 【挡】的守卫：没有任何通知、播放器自己停了（比如文件加载失败）：过了宽限期就不算在放
         #expect(!i.isActive(hasEpisode: true, playerPaused: true, now: t0.addingTimeInterval(PodcastIntent.grace + 0.1)))
-        let r4 = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(1)))
-        #expect(!r4)  // 宽限期内不清
-        let r5 = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(3)))
-        #expect(r5)
-        #expect(!i.wantsPlaying)
+        let inGrace = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(1)))
+        #expect(!inGrace)  // 宽限期内不报
+        let first = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(3)))
+        #expect(first)  // isActive 刚变 false：报一次“刚停”
+        let again = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(4)))
+        #expect(!again)  // 只报一次
+        #expect(i.wantsPlaying)  // tick 不改意图
+        #expect(!i.isActive(hasEpisode: true, playerPaused: true, now: t0.addingTimeInterval(4)))
+        let pausedAfter = i.handle(.pause)
+        #expect(!pausedAfter)  // 已经报过，不重复
+    }
+
+    /// 第二轮建议 1：tick 比打断通知先到也不能丢掉“打断前在放”，来电挂断后要接着放
+    @Test func tickBeforeInterruptionStillResumes() {
+        var i = playing()
+        _ = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(PodcastIntent.grace + 1)))
+        let began = i.handle(.interruptionBegan)
+        #expect(!began)  // tick 已经报过“刚停”
+        let resume = i.interruptionEnded(shouldResume: true)
+        #expect(resume)
+    }
+
+    @Test func passiveStopReportedAgainAfterPlayingResumes() {
+        var i = playing()
+        _ = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(3)))
+        _ = i.handle(.tick(playerPaused: false, now: t0.addingTimeInterval(4)))  // 又放起来了
+        let second = i.handle(.tick(playerPaused: true, now: t0.addingTimeInterval(5)))
+        #expect(second)
     }
 
     @Test func tickWhilePlayingKeepsIntent() {

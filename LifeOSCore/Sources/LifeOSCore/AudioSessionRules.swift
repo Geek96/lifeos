@@ -64,6 +64,8 @@ public struct PodcastIntent: Equatable, Sendable {
     /// 被打断时是不是正在放：打断结束只在这时才自动接着放（用户自己暂停的不会被放起来）
     public private(set) var resumeAfterInterruption = false
     public private(set) var lastStart: Date?
+    /// 播放器被动停下（意图还在、`isActive` 已经是 false）这件事已经报过一次“刚停”了
+    public private(set) var passiveStopReported = false
 
     public init() {}
 
@@ -84,19 +86,23 @@ public struct PodcastIntent: Equatable, Sendable {
         case finished(hasNext: Bool)
         /// 定时关闭到点
         case sleepFired
-        /// 周期回调：播放器停着且过了宽限期，就当被动停止
+        /// 周期回调 / 按播放后补查：不改意图（打断通知可能晚到，`.began` 还要靠意图记下“打断前在放”），
+        /// 只在播放器停着、过了宽限期、`isActive` 刚变成 false 的那一刻报一次“刚停”
         case tick(playerPaused: Bool, now: Date)
     }
 
-    /// 处理一个事件；返回 true 表示意图刚从“在放”变成“没在放”（计时那边可以回到混音）
+    /// 处理一个事件；返回 true 表示听书刚从“在放”变成“没在放”（计时那边可以回到混音）。
+    /// 被动停止已经由 `.tick` 报过的，后面的暂停 / 打断等不再重复报
     @discardableResult
     public mutating func handle(_ e: Event) -> Bool {
         let was = wantsPlaying
+        let alreadyReported = passiveStopReported
         switch e {
         case .play(let now):
             wantsPlaying = true
             resumeAfterInterruption = false
             lastStart = now
+            passiveStopReported = false
         case .pause, .stop, .routeLost, .passiveStop, .sleepFired:
             wantsPlaying = false
             resumeAfterInterruption = false
@@ -107,9 +113,17 @@ public struct PodcastIntent: Equatable, Sendable {
         case .finished(let hasNext):
             if !hasNext { wantsPlaying = false }
         case .tick(let paused, let now):
-            if wantsPlaying, paused, !inGrace(now) { wantsPlaying = false }
+            guard wantsPlaying else { return false }
+            if !paused {
+                passiveStopReported = false  // 又放起来了：以后再被动停下还要报
+                return false
+            }
+            guard !inGrace(now), !passiveStopReported else { return false }
+            passiveStopReported = true
+            return true
         }
-        return was && !wantsPlaying
+        if !wantsPlaying { passiveStopReported = false }
+        return was && !wantsPlaying && !alreadyReported
     }
 
     /// 打断结束：返回要不要自动接着放（打断前在放、系统也说可以接着放）

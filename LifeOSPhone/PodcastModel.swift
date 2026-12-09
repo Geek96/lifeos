@@ -237,6 +237,11 @@ final class PodcastModel {
         player.defaultRate = rate
         player.playImmediately(atRate: rate)
         updateNowPlaying()
+        // 宽限期过后补查一次：没放起来（加载失败等）且停着时周期回调可能不再来，计时那边要回到混音
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(PodcastIntent.grace + 0.5))
+            self?.checkPassiveStop()
+        }
     }
 
     func pause() {
@@ -415,8 +420,7 @@ final class PodcastModel {
             isPlaying = playing
             updateNowPlaying()
         }
-        // 播放器自己停了（没有通知的被动停止）且过了宽限期：意图也清掉
-        changeIntent(.tick(playerPaused: !playing, now: Date()))
+        checkPassiveStop()
         repairSessionIfNeeded()
         if case .at(let end) = sleep, Date() >= end {
             sleep = .off
@@ -476,6 +480,12 @@ final class PodcastModel {
         }
     }
 
+    /// 播放器自己停了（没有通知的被动停止）且过了宽限期：不改意图（打断通知可能晚到），只在 isActive 刚变 false 时让计时回到混音
+    private func checkPassiveStop() {
+        guard let player, current != nil else { return }
+        changeIntent(.tick(playerPaused: player.timeControlStatus == .paused, now: Date()))
+    }
+
     /// 改意图；意图刚从“在放”变成“没在放”时，让计时那边回到混音保活
     private func changeIntent(_ e: PodcastIntent.Event) {
         if intent.handle(e) { AudioCue.shared.ownAudioStopped() }
@@ -509,10 +519,19 @@ final class PodcastModel {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 guard self.current != nil else { return }
-                self.changeIntent(.routeLost)
-                self.isPlaying = false  // 系统这时会自己停掉播放器，通知可能比它先到
-                self.saveNow()
-                self.updateNowPlaying()
+                // 通知可能比系统停掉播放器先到：等一下确认播放器真停了再清意图（这期间 isActive 已按播放器实时状态判断）
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    guard let self, self.current != nil, let player = self.player else { return }
+                    guard player.timeControlStatus == .paused else {
+                        FocusLog.add("耳机断开了但听书还在放，意图不清")
+                        return
+                    }
+                    self.changeIntent(.routeLost)
+                    self.isPlaying = false
+                    self.saveNow()
+                    self.updateNowPlaying()
+                }
             }
         }
     }
