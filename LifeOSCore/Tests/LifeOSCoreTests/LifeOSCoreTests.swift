@@ -2104,3 +2104,39 @@ private let file = URL(fileURLWithPath: "/tmp/事项/x.md")
         #expect(try String(contentsOf: dup.projectsDir.appendingPathComponent("p2.md"), encoding: .utf8) == one)
     }
 }
+
+@Suite struct AudioSessionRulesTests {
+    private let mixed = AudioSessionState(isPlayback: true, mixesWithOthers: true, longFormPolicy: false)
+    private let longForm = AudioSessionState(isPlayback: true, mixesWithOthers: false, longFormPolicy: true)
+
+    @Test func podcastActiveNeedsEpisodeAndIntent() {
+        #expect(AudioSessionRules.podcastActive(hasEpisode: true, wantsPlaying: true))
+        #expect(!AudioSessionRules.podcastActive(hasEpisode: true, wantsPlaying: false))  // 用户暂停
+        #expect(!AudioSessionRules.podcastActive(hasEpisode: false, wantsPlaying: true))  // 没有加载的集
+    }
+
+    /// 12-08 的 bug：开着专注 / 休息计时放听书，计时那边把会话改成混音 → 锁屏没控制、和音乐 App 一起响
+    @Test func cueNeverMixesWhilePodcastActive() {
+        #expect(AudioSessionRules.cuePlan(duck: false, podcastActive: true) == nil)
+        #expect(AudioSessionRules.cuePlan(duck: true, podcastActive: true) == nil)
+    }
+
+    @Test func cueKeepsTimerBehaviourWhenPodcastIdle() {
+        #expect(AudioSessionRules.cuePlan(duck: false, podcastActive: false) == .mix)
+        #expect(AudioSessionRules.cuePlan(duck: true, podcastActive: false) == .mixDuck)
+    }
+
+    @Test func longFormDetection() {
+        #expect(AudioSessionRules.isLongForm(longForm))
+        #expect(!AudioSessionRules.isLongForm(mixed))
+        // 策略对了但还带着混音也不算（只看类别和策略会漏掉）
+        #expect(!AudioSessionRules.isLongForm(AudioSessionState(isPlayback: true, mixesWithOthers: true, longFormPolicy: true)))
+        #expect(!AudioSessionRules.isLongForm(AudioSessionState(isPlayback: false, mixesWithOthers: false, longFormPolicy: true)))
+    }
+
+    @Test func repairOnlyWhenPodcastActiveAndSessionWrong() {
+        #expect(AudioSessionRules.needsRepair(podcastActive: true, state: mixed))
+        #expect(!AudioSessionRules.needsRepair(podcastActive: true, state: longForm))
+        #expect(!AudioSessionRules.needsRepair(podcastActive: false, state: mixed))  // 没在放：计时的混音保持
+    }
+}

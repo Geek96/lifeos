@@ -33,6 +33,11 @@ final class PodcastModel {
 
     private(set) var current: PodcastEpisode?
     private(set) var isPlaying = false
+    /// 用户想让它放着（按了播放、没按暂停；系统打断、放完停下、定时关闭都清掉）。
+    /// 和 `isPlaying` 分开：`isPlaying` 跟着播放器状态走、给界面看；计时那边改音频会话前看的是这个意图，按播放的一刻就置位
+    @ObservationIgnored private var wantsPlaying = false
+    /// 听书意图在放（有一集加载着 + 用户没暂停）
+    var isActive: Bool { AudioSessionRules.podcastActive(hasEpisode: current != nil, wantsPlaying: wantsPlaying) }
     private(set) var position: TimeInterval = 0
     /// seek 还没完成时挡掉旧读数
     @ObservationIgnored private var seekFilter = PodcastSeekFilter()
@@ -80,6 +85,8 @@ final class PodcastModel {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var lastSaved = Date.distantPast
+    /// 上次自愈会话的时间：改不动时别每 0.5 秒反复停引擎、刷日志
+    @ObservationIgnored private var lastRepair = Date.distantPast
 
     init() {
         let saved = UserDefaults.standard.float(forKey: Self.rateKey)
@@ -93,7 +100,7 @@ final class PodcastModel {
         setupRemoteCommands()
         observeInterruptions()
         // 组间休息 / 专注到点说话时：自己在放听书就临时调低听书，不去动音频会话
-        AudioCue.shared.ownAudioPlaying = { [weak self] in self?.isPlaying ?? false }
+        AudioCue.shared.ownAudioPlaying = { [weak self] in self?.isActive ?? false }
         AudioCue.shared.duckOwnAudio = { [weak self] duck in self?.player?.volume = duck ? 0.2 : 1 }
     }
 
@@ -173,7 +180,8 @@ final class PodcastModel {
             return
         }
         saveNow()
-        prepareSession()
+        // 先记下意图：换集期间计时那边要改会话时也知道听书在放（会话在下面 resume 里设）
+        wantsPlaying = true
         var p = progress(of: e)
         if p.played || fromStart {
             p.position = 0
@@ -211,16 +219,19 @@ final class PodcastModel {
     }
 
     func resume() {
-        guard let player else { return }
+        guard let player, current != nil else { return }
+        // 意图先置位、再设会话：不等周期回调，计时那边此后绝不会把会话改回混音
+        wantsPlaying = true
+        isPlaying = true
         prepareSession()
         player.defaultRate = rate
         player.playImmediately(atRate: rate)
-        isPlaying = true
         updateNowPlaying()
     }
 
     func pause() {
         player?.pause()
+        wantsPlaying = false
         isPlaying = false
         saveNow()
         updateNowPlaying()
@@ -311,6 +322,7 @@ final class PodcastModel {
         player?.replaceCurrentItem(with: nil)
         current = nil
         chapters = []
+        wantsPlaying = false
         isPlaying = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -388,7 +400,19 @@ final class PodcastModel {
         if let t = seekFilter.accept(player.currentTime().seconds) { position = t }
         let d = item.duration.seconds
         if d.isFinite, d > 0, abs(d - duration) > 0.5 { duration = d }
-        isPlaying = player.timeControlStatus != .paused
+        let playing = player.timeControlStatus != .paused
+        if playing != isPlaying {
+            isPlaying = playing
+            updateNowPlaying()
+        }
+        // 自愈：意图在放、会话却被改成了混音（锁屏没控制、不打断别的 App），改回独占并刷新“正在播放”
+        if AudioSessionRules.needsRepair(podcastActive: isActive, state: AudioCue.sessionState),
+           Date().timeIntervalSince(lastRepair) > 5 {
+            lastRepair = Date()
+            FocusLog.add("听书时会话被改成了混音，改回独占")
+            prepareSession()
+            updateNowPlaying()
+        }
         if case .at(let end) = sleep, Date() >= end {
             sleep = .off
             pause()
@@ -408,6 +432,7 @@ final class PodcastModel {
         persist()
         if sleep == .endOfEpisode {
             sleep = .off
+            wantsPlaying = false
             isPlaying = false
             updateNowPlaying()
             return
@@ -417,6 +442,7 @@ final class PodcastModel {
             if n.id == e.id { current = nil }
             play(n)
         } else {
+            wantsPlaying = false
             isPlaying = false
             updateNowPlaying()
         }
@@ -444,13 +470,10 @@ final class PodcastModel {
         }
     }
 
-    /// 每次开始放都重设一次：计时的语音提醒可能把会话改成了和别的 App 混着放
+    /// 每次开始放都重设一次：专注 / 训练计时的静音保活和语音提醒会把会话设成和别的 App 混着放。
+    /// 交给 `AudioCue`：它的静音引擎在跑时要先停一下才改得动
     private func prepareSession() {
-        let s = AVAudioSession.sharedInstance()
-        if s.category != .playback || s.routeSharingPolicy != .longFormAudio {
-            try? s.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
-        }
-        try? s.setActive(true)
+        AudioCue.shared.useLongFormSession()
     }
 
     private func observeInterruptions() {
@@ -461,6 +484,8 @@ final class PodcastModel {
                 guard let self else { return }
                 switch type {
                 case .began:
+                    // 被来电、别的 App（比如音乐）打断：听书停了，不再算意图在放，计时那边可以照常混音
+                    self.wantsPlaying = false
                     self.isPlaying = false
                     self.saveNow()
                 case .ended:

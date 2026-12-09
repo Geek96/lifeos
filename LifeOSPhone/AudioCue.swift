@@ -1,5 +1,6 @@
 import AVFoundation
 import UserNotifications
+import LifeOSCore
 
 /// 计时（专注、组间休息）用的声音：
 /// - `KeepAlive`：计时期间放一段听不见的静音，让 App 锁屏后也一直活着（`UIBackgroundModes: audio`），
@@ -17,7 +18,7 @@ final class AudioCue: NSObject, AVSpeechSynthesizerDelegate {
     private var holders: Set<String> = []
     /// 说话时临时调低 / 恢复 LifeOS 自己正在放的听书（PodcastModel 设）
     var duckOwnAudio: ((Bool) -> Void)?
-    /// LifeOS 自己在放听书：这时不动 AVAudioSession 的设置
+    /// LifeOS 自己的听书“意图在放”（有一集加载着、用户没暂停）：这时绝不把会话改成混音
     var ownAudioPlaying: () -> Bool = { false }
 
     override init() {
@@ -98,10 +99,48 @@ final class AudioCue: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func configure(duck: Bool) {
-        guard !ownAudioPlaying() else { return }
+        // 听书意图在放时返回 nil：改成混音会让锁屏 / 控制中心失去控制，也不再打断别的 App（12-08 的 bug）
+        guard let plan = AudioSessionRules.cuePlan(duck: duck, podcastActive: ownAudioPlaying()) else { return }
         let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .spokenAudio, options: duck ? [.mixWithOthers, .duckOthers] : [.mixWithOthers])
+        try? s.setCategory(.playback, mode: .spokenAudio, options: plan == .mixDuck ? [.mixWithOthers, .duckOthers] : [.mixWithOthers])
         try? s.setActive(true)
+    }
+
+    // MARK: - 听书用的会话
+
+    static var sessionState: AudioSessionState {
+        let s = AVAudioSession.sharedInstance()
+        return AudioSessionState(isPlayback: s.category == .playback,
+                                 mixesWithOthers: s.categoryOptions.contains(.mixWithOthers),
+                                 longFormPolicy: s.routeSharingPolicy == .longFormAudio)
+    }
+
+    /// 听书开始放（或发现会话被改成了混音）时调：改成独占的长音频，锁屏 / 控制中心才有“正在播放”，开别的 App 会互相打断。
+    /// 计时的静音引擎正在跑时直接改可能改不动（之前用 `try?` 吞掉了错误，听书就一直是混音），
+    /// 改不动就先停引擎、停用会话再改，改完把静音接着放上（同一个 App 的声音，不互相打断）。返回最后是否改成了。
+    @discardableResult
+    func useLongFormSession() -> Bool {
+        let s = AVAudioSession.sharedInstance()
+        if !AudioSessionRules.isLongForm(Self.sessionState) {
+            do {
+                try s.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+            } catch {
+                FocusLog.add("听书改独占会话失败（\((error as NSError).code)），停一下静音再改")
+                let running = engine.isRunning
+                if running {
+                    silence.stop()
+                    engine.stop()
+                }
+                try? s.setActive(false)
+                try? s.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+                try? s.setActive(true)
+                if running || !holders.isEmpty { startSilence() }
+            }
+        }
+        try? s.setActive(true)
+        let ok = AudioSessionRules.isLongForm(Self.sessionState)
+        if !ok { FocusLog.add("听书会话还是没改成独占") }
+        return ok
     }
 
     // MARK: - 语音
