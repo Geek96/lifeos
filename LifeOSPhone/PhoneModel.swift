@@ -36,6 +36,9 @@ final class PhoneModel {
     var cards = CardsSnapshot.empty
     /// 派活（`派活/` 的活 + `派活/报告/` 的同名报告），新的在前。手机只写活文件，不写报告
     var dispatch: [DispatchTask] = []
+    /// 看板：`派活/项目/` 和 `派活/决策/`
+    var boardProjects: [BoardProject] = []
+    var boardDecisions: [BoardDecision] = []
     var lastLoad: Date?
     var clock = Date()
     /// 一句短提示（勾购物清单没写成时），几秒后自己消失
@@ -129,6 +132,8 @@ final class PhoneModel {
         rests = focusAll.filter { $0.kind == .rest }
         cards = config.plugins.cards ? CardsStore(vault: root).load(calendar: calendar) : .empty
         dispatch = DispatchStore(vault: root).load(calendar: calendar)
+        boardProjects = BoardStore(vault: root).loadProjects()
+        boardDecisions = BoardStore(vault: root).loadDecisions(calendar: calendar)
         finals = config.courseos.resolvedSemesterURL(vault: root).map { FinalsProgress.load(semester: $0) } ?? []
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {
             do {

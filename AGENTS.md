@@ -106,7 +106,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
 ## 手机版（`LifeOSPhone/`）
 
 - **手机只写五样**（专注、训练、睡眠是 2026-11-05 用户同意的，第五样是 2026-12-05 同意的）：勾购物清单、专注、训练、睡眠、专注结束时勾上联动的远景步骤；其他内容由电脑决定。
-  另外是派活（2026-12-07 第一期，见下）。
+  另外是派活（2026-12-07 第一期，见下）和看板的决策回复（2026-12-17，见下）。
 - **执行 Tab / 派活**（2026-12-07 第一期，用户定直接做；这是“App 里没有 agent 按钮”的例外，只限这一处，见 vault `远景/项目/甘特图提案/合并稿.md` 第五节）：底栏“专注”改名“执行”（`PhoneExecuteView`），导航栏中间分段 专注 / 派活
   （`ExecuteSegmentPicker`，存在 UserDefaults `executeSegment`；专注段就是原来的 `PhoneFocusView`，功能不变）。
   格式以 vault 的 `远景/项目/甘特图提案/第一期规格.md` 为准（Mac mini 上的 runner 也照它读写，**改格式两边一起改**），RULES 第 17 版“插件 · 派活”有摘要。
@@ -117,7 +117,17 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   `approve`（`## 批准` 追加 `- [x] 原文`，已勾过不重复）、`setState`、`setKeep`（“留着”，`keep: true` / 删掉这一行）。
   界面 `LifeOSPhone/PhoneDispatchView.swift`：列表分组（已收 / 已取消折叠）、新建 sheet（项目 → 一句话 → 紧急 → 预算 → 派）、详情（指令、回复、需要你批的批准按钮、
   报告用 `MarkdownBlocks` 渲染、照这个继续 / 回复… / 分享全文 / 留着 / 已收 / 取消）。没有未读红点、逾期红字。归档由 runner 做，文件没了列表里自然消失。
-  调试：`-debugTab 4 -executeSegment 派活`，`-debugDispatch new` 打开新建、`detail` 打开最上面那个活。
+  调试：`-debugTab 4 -executeSegment 看板`，再点底部“旧派活与报告”（`-debugDispatch` 只在旧派活列表自己是根视图时有用，现在推进来后不再生效）。
+- **看板**（2026-12-17，替代执行 Tab 的“派活”段；`ExecuteSegment.board`，分段 专注 / 看板）：界面 `LifeOSPhone/PhoneBoardView.swift`，
+  上面“要你决定”（`state: 等你` 的决策卡，按 effort ⚡ → ✍️ → 🧠、再按 created 排，标题旁数量）、下面“项目”（按 等你 / 卡住 / 进行中 / 暂停 / 完成，
+  同状态按 `order` 再按标题；完成折叠成“已完成 N 个”）、底部小链接“旧派活与报告”推进原来的 `PhoneDispatchView(embedded: true)`。下拉刷新和每次出现都重读。
+  解析与写入在 `LifeOSCore/Board.swift`（`BoardStore`，测试 `BoardTests.swift`），跳过 `.sync-conflict-` 副本，文件夹不存在 = 空。
+  - `派活/项目/*.md`：frontmatter `type: project-board`、`title`、`status`（等你 / 卡住 / 进行中 / 暂停 / 完成，认不出当进行中）、`summary`、`next`、`owner`、
+    `updated`（原样显示）、`order`（可选整数，小的在前）；正文 `## 进展记录` 下按时间写的列表，手机原样渲染。手机只读。
+  - `派活/决策/*.md`：frontmatter `type: decision`、`title`、`project`、`effort`（⚡ / ✍️ / 🧠）、`state`（等你 / 已定）、`created`、`report`（可选，vault 相对路径，存在才给“看报告”）；
+    正文 `## 背景`、`## 总管建议`、`## 你的决定`。手机唯一的写入：`BoardStore.answer` 经 `SafeFileWrite.update` 在 `## 你的决定` 下追加一行
+    `- ✓ 同意（MM-dd HH:mm）` / `- ✗ 不要（…）` / `- 💬 原话（…）`（没有这一节就在文末建），**不改 frontmatter**，`state` 由 Mac 上的 agent 改成 已定。
+    这一节有 `- ` 行就显示“已回复，等总管处理”。
   专注、训练、睡眠的读写在 `LifeOSCore/PhoneRecords.swift`，都经 `SafeFileWrite.update`（NSFileCoordinator 里从磁盘重读 → 改 → 写到 App 临时目录再 rename）：
   - 专注：`FocusStore.append` 往 `健康/专注/当天.md` 追加一行（只有手机写这个文件夹）。界面 `PhoneFocusView.swift`（底栏“专注”），
     状态 `FocusModel.swift`：时长 = 预设 25/45/60/90 分钟 + 拨盘（`MinuteDial`，5–180 分钟、每格 5 分钟，一圈 180；沿圆环拖或点 − / +）或正计时；

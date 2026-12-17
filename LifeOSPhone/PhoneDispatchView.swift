@@ -1,17 +1,18 @@
 import SwiftUI
 import LifeOSCore
 
-// 执行 Tab：顶部分段 专注（原来的专注 / 休息页，功能不变）/ 派活。
+// 执行 Tab：顶部分段 专注（原来的专注 / 休息页，功能不变）/ 看板（2026-12-17 起替代派活，见 PhoneBoardView.swift）。
+// 下面的派活列表现在从看板底部“旧派活与报告”进入。
 // 派活（第一期）：列表按状态分组、三次点按派一个活、详情看指令 / 回复 / 报告，能回复、批准、取消、已收、留着、分享报告。
 // 格式见 vault 的 `远景/项目/甘特图提案/第一期规格.md`。不做未读红点、逾期红字（不催促、不打卡）。
 
 /// 执行页的两段
 enum ExecuteSegment: String, CaseIterable {
     case focus = "专注"
-    case dispatch = "派活"
+    case board = "看板"
 }
 
-/// 专注和派活共用的分段（放在各自导航栏中间）。调试可用启动参数 `-executeSegment 派活`
+/// 专注和看板共用的分段（放在各自导航栏中间）。调试可用启动参数 `-executeSegment 看板`
 struct ExecuteSegmentPicker: View {
     @AppStorage("executeSegment") private var segment = ExecuteSegment.focus
 
@@ -39,7 +40,7 @@ struct PhoneExecuteView: View {
             if segment == .focus || focusNeedsAttention {
                 PhoneFocusView()
             } else {
-                PhoneDispatchView()
+                PhoneBoardView()
             }
         }
         .onChange(of: focusNeedsAttention) { _, busy in
@@ -120,8 +121,18 @@ struct PhoneDispatchView: View {
         }
     }
 
+    /// 从看板推进来时为 true：不另开 NavigationStack，不放分段和设置按钮
+    var embedded = false
+
     var body: some View {
-        NavigationStack(path: $path) {
+        if embedded {
+            list
+        } else {
+            NavigationStack(path: $path) { list }
+        }
+    }
+
+    private var list: some View {
             List {
                 if model.dispatch.isEmpty {
                     ContentUnavailableView {
@@ -149,12 +160,14 @@ struct PhoneDispatchView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { id in DispatchDetailView(id: id) }
             .toolbar {
-                ToolbarItem(placement: .principal) { ExecuteSegmentPicker() }
+                if !embedded {
+                    ToolbarItem(placement: .principal) { ExecuteSegmentPicker() }
+                    ToolbarItem(placement: .topBarLeading) { SettingsButton() }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button { creating = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("派一个活")
                 }
-                ToolbarItem(placement: .topBarLeading) { SettingsButton() }
             }
             .refreshable { model.reload() }
             .safeAreaInset(edge: .bottom) { PhoneNoticeBanner() }
@@ -169,7 +182,6 @@ struct PhoneDispatchView: View {
                 }
             }
             #endif
-        }
     }
 }
 
