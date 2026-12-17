@@ -29,10 +29,11 @@ struct PhoneExecuteView: View {
     @AppStorage("executeSegment") private var segment = ExecuteSegment.focus
     @Environment(FocusModel.self) private var focus
 
-    /// 专注 / 休息在进行、结束页没处理、或在问“接着专注吗”时，一律显示专注段，
+    /// 专注 / 休息在进行、或结束页没处理时，一律显示专注段，
     /// 否则结束页（挂在 PhoneFocusView 上的 sheet）弹不出来，App 被杀会丢这次专注记录。
+    /// “接着专注吗”只是提议，不强制切过去（12-17 用户定）。
     private var focusNeedsAttention: Bool {
-        focus.phase != .idle || focus.pending != nil || focus.askNext
+        focus.phase != .idle || focus.pending != nil
     }
 
     var body: some View {
@@ -46,6 +47,8 @@ struct PhoneExecuteView: View {
         .onChange(of: focusNeedsAttention) { _, busy in
             if busy { segment = .focus }
         }
+        // 一打开就在专注中时，分段也要跟着显示“专注”，不然看起来像点了看板没反应
+        .onAppear { if focusNeedsAttention { segment = .focus } }
     }
 }
 

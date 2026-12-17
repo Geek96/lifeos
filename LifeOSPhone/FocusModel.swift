@@ -49,6 +49,8 @@ final class FocusModel {
     var mode: Mode = .focus
     /// 休息刚结束：专注页上面问一句“接着专注吗”
     var askNext = false
+    /// “接着专注吗”问到什么时候为止（休息结束后 30 分钟）；过了就不再问，App 重开也不恢复
+    private var askNextUntil: Date?
     /// 休息做什么选了“其他”（自己写）；设置页和休息中共用，写的字删空了也不收起输入框
     var restOther = false
     private(set) var leaves = 0
@@ -187,6 +189,7 @@ final class FocusModel {
         mode = .focus
         // App 被杀很久以后才发现到点的，不再问“接着专注吗”
         askNext = now.timeIntervalSince(end) < 30 * 60
+        askNextUntil = askNext ? end.addingTimeInterval(30 * 60) : nil
         AudioCue.cancel(Self.notificationID)
         AudioCue.shared.release("focus")
         save()
@@ -267,6 +270,7 @@ final class FocusModel {
         var restPlanned: Int?
         var restLabel: String?
         var askNext: Bool?
+        var askNextUntil: Date?
         var unsavedRests: [SavedRest]?
     }
 
@@ -278,7 +282,7 @@ final class FocusModel {
 
     private func save() {
         var s = Saved(label: label, link: link, planned: plannedMinutes, leaves: leaves, leaveSeconds: leaveSeconds,
-                      restPlanned: restMinutes, restLabel: restLabel, askNext: askNext,
+                      restPlanned: restMinutes, restLabel: restLabel, askNext: askNext, askNextUntil: askNextUntil,
                       unsavedRests: unsavedRests.map { SavedRest(start: $0.start, end: $0.end, label: $0.label) })
         switch phase {
         case .idle: break
@@ -299,7 +303,9 @@ final class FocusModel {
         if let r = s.restPlanned { restMinutes = min(max(r, Self.restDialRange.lowerBound), Self.restDialRange.upperBound) }
         restLabel = s.restLabel ?? ""
         restOther = !restLabel.isEmpty && !Self.restActivities.contains(restLabel)
-        askNext = s.askNext ?? false
+        // 旧存档没有截止时间的一律不恢复（12-17：12/15 的“接着专注吗”一直挂着）
+        askNextUntil = s.askNextUntil
+        askNext = (s.askNext ?? false) && (s.askNextUntil.map { $0 > Date() } ?? false)
         unsavedRests = (s.unsavedRests ?? []).map { .rest(start: $0.start, end: $0.end, label: $0.label) }
         if let start = s.start {
             phase = .focusing(start: start, end: s.end)

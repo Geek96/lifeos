@@ -125,8 +125,8 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   - `派活/项目/*.md`：frontmatter `type: project-board`、`title`、`status`（等你 / 卡住 / 进行中 / 暂停 / 完成，认不出当进行中）、`summary`、`next`、`owner`、
     `updated`（原样显示）、`order`（可选整数，小的在前）；正文 `## 进展记录` 下按时间写的列表，手机原样渲染。手机只读。
   - `派活/决策/*.md`：frontmatter `type: decision`、`title`、`project`、`effort`（⚡ / ✍️ / 🧠）、`state`（等你 / 已定）、`created`、`report`（可选，vault 相对路径，存在才给“看报告”）；
-    正文 `## 背景`、`## 总管建议`、`## 你的决定`。手机唯一的写入：`BoardStore.answer` 经 `SafeFileWrite.update` 在 `## 你的决定` 下追加一行
-    `- ✓ 同意（MM-dd HH:mm）` / `- ✗ 不要（…）` / `- 💬 原话（…）`（没有这一节就在文末建），**不改 frontmatter**，`state` 由 Mac 上的 agent 改成 已定。
+    正文 `## 背景`、`## 总管建议`、`## 你的决定`。**12-17 起手机只读**（用户定：批复都在对话里告诉总管，只有总管写看板文件，避免 Syncthing 冲突）；
+    `BoardStore.answer`（在 `## 你的决定` 下追加一行）还留在 LifeOSCore 里、有测试，但界面不再调用。
     这一节有 `- ` 行就显示“已回复，等总管处理”。
   专注、训练、睡眠的读写在 `LifeOSCore/PhoneRecords.swift`，都经 `SafeFileWrite.update`（NSFileCoordinator 里从磁盘重读 → 改 → 写到 App 临时目录再 rename）：
   - 专注：`FocusStore.append` 往 `健康/专注/当天.md` 追加一行（只有手机写这个文件夹）。界面 `PhoneFocusView.swift`（底栏“专注”），

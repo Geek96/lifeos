@@ -3,7 +3,7 @@ import LifeOSCore
 
 // 看板（2026-12-17，替代执行 Tab 的“派活”段）：上面“要你决定”的决策卡，下面各项目现状。
 // 数据是 Mac 上的总管 agent 写的 `派活/决策/*.md`、`派活/项目/*.md`（解析在 LifeOSCore/Board.swift）。
-// 手机只写一样：在决策卡 `## 你的决定` 下追加一行回复，不改 frontmatter。旧的派活列表从底部“旧派活与报告”进。
+// 看板只读（12-17 用户定：批复都在对话里告诉总管，只有总管写看板文件）。旧的派活列表从底部“旧派活与报告”进。
 
 /// 看板里的导航（不用 String，免得和推进来的旧派活列表的 String 目的地冲突）
 enum BoardRoute: Hashable {
@@ -187,8 +187,6 @@ private struct ProjectMeta: View {
 struct DecisionDetailView: View {
     @Environment(PhoneModel.self) private var model
     let id: String
-    @State private var changing = false
-    @State private var changeText = ""
 
     var body: some View {
         if let d = model.boardDecisions.first(where: { $0.id == id }) {
@@ -216,31 +214,11 @@ struct DecisionDetailView: View {
                 }
             }
             Section {
-                if d.isAnswered || !d.isPending {
-                    Label(d.isPending ? "已回复，等总管处理" : "已定", systemImage: "checkmark.circle")
-                        .foregroundStyle(.secondary)
-                }
-                if d.isPending {
-                    HStack(spacing: Theme.Space.m) {
-                        Button { model.answerDecision(d, .agree) } label: { Text("✓ 同意").frame(maxWidth: .infinity) }
-                        Button { model.answerDecision(d, .reject) } label: { Text("✗ 不要").frame(maxWidth: .infinity) }
-                        Button { changing.toggle() } label: { Text("💬 改").frame(maxWidth: .infinity) }
-                    }
-                    .buttonStyle(.bordered)
-                    if changing {
-                        TextField("怎么改", text: $changeText, axis: .vertical)
-                            .lineLimit(2...5)
-                        Button("记下") {
-                            if model.answerDecision(d, .change(changeText)) {
-                                changeText = ""
-                                changing = false
-                            }
-                        }
-                        .disabled(changeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
+                Label(d.isPending ? (d.isAnswered ? "已回复，等总管处理" : "等你决定") : "已定",
+                      systemImage: d.isPending ? "hourglass" : "checkmark.circle")
+                    .foregroundStyle(.secondary)
             } footer: {
-                if d.isPending { Text("点了在卡片的“你的决定”下记一行，总管下一轮照着做。") }
+                if d.isPending { Text("在对话里告诉总管就行，总管会更新这张卡。") }
             }
         }
         .navigationTitle("要你决定")
