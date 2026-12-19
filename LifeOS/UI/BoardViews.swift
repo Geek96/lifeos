@@ -51,7 +51,7 @@ struct BoardView: View {
             .frame(maxWidth: 860, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        // 正文里的草案链接（`lifeos-draft://`）在看板里打开，其他链接交给系统
+        // 正文里的草案链接（MarkdownBlocks 换成了 `lifeos-draft://`）在看板里打开（找不到就显示“没找到这份草案”），其他链接交给系统
         .environment(\.openURL, OpenURLAction { url in
             guard let name = DraftLinks.name(from: url) else { return .systemAction }
             model.openBoard(.draft(name))
@@ -326,8 +326,8 @@ private struct BoardProjectDetail: View {
                 }
             }
             if !p.body.isEmpty {
-                // 进展记录里的 `派活/草案/…` 变成链接，点了打开草案
-                MarkdownBlocks(text: DraftLinks.linkify(p.body, drafts: model.boardDrafts), largeHeadings: true)
+                // 进展记录里 `[标题](派活/草案/….md)` 的链接点了在看板里打开草案
+                MarkdownBlocks(text: p.body, largeHeadings: true)
                     .card(padding: Theme.Space.l)
             }
         } else {
@@ -348,7 +348,7 @@ private struct BoardDecisionDetail: View {
                 Text([d.project, d.effort.hint, d.state].filter { !$0.isEmpty }.joined(separator: " · "))
                     .foregroundStyle(.secondary)
             }
-            MarkdownBlocks(text: DraftLinks.linkify(d.body, drafts: model.boardDrafts), largeHeadings: true)
+            MarkdownBlocks(text: d.body, largeHeadings: true)
                 .card(padding: Theme.Space.l)
             if let path = d.report, let root = model.vaultRoot, BoardStore(vault: root).reportURL(for: d) != nil {
                 Button { model.openBoard(.report(path)) } label: { Label("看报告", systemImage: "doc.text") }
@@ -369,7 +369,7 @@ private struct BoardDraftDetail: View {
     var body: some View {
         BoardBackButton()
         if let d = model.boardDrafts.first(where: { $0.name == name }) {
-            DraftReaderContent(draft: d, allDrafts: model.boardDrafts)
+            DraftReaderContent(draft: d)
                 .contextMenu { Button("在访达中显示") { model.reveal(d.fileURL) } }
         } else {
             ContentUnavailableView("没找到这份草案", systemImage: "doc.questionmark",

@@ -3,7 +3,8 @@ import LifeOSCore
 
 /// 正文显示：普通行按行内 Markdown 渲染（标题加粗、列表加圆点），`| … |` 表格画成真正的表格，``` 围起来的画成等宽代码块。
 /// `largeHeadings` 打开时（读长文档用，比如看板的草案）`#` 标题单独成块、按级别放大。
-/// 文字里的 Markdown 链接能点，点了走环境里的 `openURL`（看板用它打开草案）。
+/// 文字里的 Markdown 链接能点，点了走环境里的 `openURL`。指向 `派活/草案/` 的标准链接在这里（入口处）把目标换成 `lifeos-draft://`，
+/// 只改链接目标、不碰其他文字（`DraftLinks.rewriteTargets`），看板用 `openURL` 拦下来打开草案。
 struct MarkdownBlocks: View {
     let text: String
     var largeHeadings = false
@@ -17,7 +18,7 @@ struct MarkdownBlocks: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            ForEach(Array(Self.split(text, headings: largeHeadings).enumerated()), id: \.offset) { i, block in
+            ForEach(Array(Self.split(DraftLinks.rewriteTargets(text), headings: largeHeadings).enumerated()), id: \.offset) { i, block in
                 switch block {
                 case .text(let s): Text(Self.inline(s)).textSelection(.enabled)
                 case .table(let t): MarkdownTableView(table: t)

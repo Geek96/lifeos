@@ -130,10 +130,12 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
     这一节有 `- ` 行就显示“已回复，等总管处理”。
   - **草案**（2026-12-19）：`派活/草案/*.md`，要用户看、改、拍板的规格 / 方案 / 调研报告，总管写。`LifeOSCore/BoardDrafts.swift`：`BoardStore.loadDrafts`（一层 .md，跳过隐藏文件、软链接和冲突副本），
     `BoardDraft` 标题取 frontmatter `title`、没有用文件名，`status` 显示成小标签，按文件修改时间新的在前（同时间按标题）。点开用 `DraftReaderContent`（`MarkdownBlocks(largeHeadings: true)`）读全文。
-    `DraftLinks`：项目卡 / 决策卡 / 草案正文里的 `派活/草案/名字`（带不带 `.md`、正好包在一对反引号里也行）和 `[[名字]]` / `[[派活/草案/名字]]`，按已有草案名从长到短匹配、名字后面必须是边界（结尾、空白、`.md`、反引号、中英文标点；`-` `_` `/` `+` `~` 不算，`.` 后面跟文件名字符时不算，所以 `a-v2`、`a.txt` 不会链到 a），换成 `lifeos-draft://open?name=…` 链接；
-    成对 ``` 代码块、其他行内代码、已有链接（`[文字](目标)` 整个含文字、`[文字][引用]`、`<自动链接>`、`[引用]: …` 定义行）不动，对不上的 `[[…]]` 原样留着，`]]` 只在同一行里找；
-    换行先统一成 `\n`。扫描都是线性的（`MarkdownScan` 和界面共用同一套代码块 / 缩进 / 行内代码判断）；
-    看板在 NavigationStack（手机）/ BoardView（电脑）上挂 `openURL`，点了推进草案页。项目卡详情另列“提到的草案”。测试 `BoardDraftTests.swift`。
+    **引用草案的写法约定**：总管在项目卡、决策卡（和草案之间）引用草案时，一律写标准 Markdown 链接 `[标题](派活/草案/文件名.md)`；
+    文件名有空格时写成 `[标题](<派活/草案/文件名.md>)`。App 只认这种链接（`.md` 可省、中文 / 括号 / 百分号编码都行），**不在自由文本里猜路径、不认 `[[…]]`**（2026-12-19 定，三轮审查后放弃自动识别）。
+    `DraftLinks`：`draftName(fromTarget:)` 把链接目标解析成草案名（不在 `派活/草案/` 下或在子文件夹里的不算）；`linkTargets` 找 `](…)` 的目标（圆括号按平衡配对、`<…>` 到 `>` 为止，只在同一行、线性），
+    成对 ``` 代码块和行内代码里的不算（`MarkdownScan`，和 MarkdownBlocks 共用）。正文原样存、原样交给 `MarkdownBlocks`；MarkdownBlocks 入口用 `rewriteTargets` 只把草案链接的**目标**换成 `lifeos-draft://open?name=…`
+    （中文、空格、括号的相对路径交给 AttributedString 点不了），链接文字和其他内容不动。看板在 NavigationStack（手机）/ BoardView（电脑）上挂 `openURL` 拦下，推进草案页；
+    草案不存在时显示“没找到这份草案”；其他链接交给系统。项目卡详情另列“提到的草案”（`referenced`，只列存在的）。测试 `BoardDraftTests.swift`。
   - **版本**（2026-12-19）：`派活/版本/{App名}.md`（`type: app-version`），每个自家 App 一张卡，总管写。`LifeOSCore/BoardVersions.swift`：`BoardStore.loadVersions`（按 `order` 再按标题，跳过冲突副本），
     `AppVersionCard`：frontmatter `title`（没有用文件名）、`version`、`updated`、可选 `repo` / `platforms` / `installed_mac` / `installed_phone` / `summary` / `order`；
     正文 `## 版本记录` 下每版 `### v0.6.3 · 2026-12-19`（`AppVersionEntry.parseHeading`，也认 ` - 日期`、`（日期）`、只写版本号），下面的顶层 `- ` 是这版的更新。

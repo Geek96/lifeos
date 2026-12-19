@@ -71,11 +71,9 @@ struct DraftRow: View {
     }
 }
 
-/// 草案全文：标题 + 状态 + 修改时间 + 正文（标题放大、表格、列表；正文里提到的别的草案能点）
+/// 草案全文：标题 + 状态 + 修改时间 + 正文（标题放大、表格、列表；正文里 `[…](派活/草案/…)` 的链接能点）
 struct DraftReaderContent: View {
     let draft: BoardDraft
-    /// 用来把正文里的 `派活/草案/…`、`[[…]]` 变成链接
-    let allDrafts: [BoardDraft]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -89,7 +87,7 @@ struct DraftReaderContent: View {
                 Text("只读。要改在对话里告诉总管。").font(.caption).foregroundStyle(.secondary)
             }
             Divider()
-            MarkdownBlocks(text: DraftLinks.linkify(draft.body, drafts: allDrafts), largeHeadings: true)
+            MarkdownBlocks(text: draft.body, largeHeadings: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

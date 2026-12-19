@@ -4,7 +4,7 @@ import LifeOSCore
 // 看板（2026-12-17，替代执行 Tab 的“派活”段）：上面“要你决定”的决策卡，下面各项目现状。
 // 数据是 Mac 上的总管 agent 写的 `派活/决策/*.md`、`派活/项目/*.md`（解析在 LifeOSCore/Board.swift）。
 // 看板只读（12-17 用户定：批复都在对话里告诉总管，只有总管写看板文件）。旧的派活列表从底部“旧派活与报告”进。
-// 草案栏（12-19）：`派活/草案/*.md`，点开读全文；项目卡里提到的 `派活/草案/…` 能点过去（`DraftLinks`，链接走 openURL）。
+// 草案栏（12-19）：`派活/草案/*.md`，点开读全文；正文里标准链接 `[标题](派活/草案/….md)` 能点过去（`DraftLinks`，链接走 openURL，找不到显示“没找到这份草案”）。
 
 /// 看板里的导航（不用 String，免得和推进来的旧派活列表的 String 目的地冲突）
 enum BoardRoute: Hashable {
@@ -149,7 +149,7 @@ struct PhoneBoardView: View {
             }
             .safeAreaInset(edge: .bottom) { PhoneNoticeBanner() }
         }
-        // 正文里的草案链接（`lifeos-draft://`）推进草案页，其他链接照常交给系统
+        // 正文里的草案链接（MarkdownBlocks 换成了 `lifeos-draft://`）推进草案页（找不到就显示“没找到这份草案”），其他链接照常交给系统
         .environment(\.openURL, OpenURLAction { url in
             guard let name = DraftLinks.name(from: url) else { return .systemAction }
             path.append(.draft(name))
@@ -251,8 +251,8 @@ struct DecisionDetailView: View {
                 }
             }
             Section {
-                // 和电脑版一样：正文里提到的草案能点开
-                MarkdownBlocks(text: DraftLinks.linkify(d.body, drafts: model.boardDrafts))
+                // 和电脑版一样：正文里 `[…](派活/草案/…)` 的链接能点开
+                MarkdownBlocks(text: d.body)
             }
             if let path = d.report, let root = model.vaultRoot, BoardStore(vault: root).reportURL(for: d) != nil {
                 Section {
@@ -293,8 +293,8 @@ struct ProjectDetailView: View {
                     ProjectMeta(project: p)
                 }
                 if !p.body.isEmpty {
-                    // 进展记录里的 `派活/草案/…` 变成链接，点了打开草案
-                    Section { MarkdownBlocks(text: DraftLinks.linkify(p.body, drafts: model.boardDrafts)) }
+                    // 进展记录里 `[标题](派活/草案/….md)` 的链接点了打开草案
+                    Section { MarkdownBlocks(text: p.body) }
                 }
                 let refs = DraftLinks.referenced(in: [p.summary, p.next, p.body].joined(separator: "\n"), drafts: model.boardDrafts)
                 if !refs.isEmpty {
@@ -345,7 +345,7 @@ private struct PhoneDraftView: View {
     var body: some View {
         if let d = model.boardDrafts.first(where: { $0.name == name }) {
             ScrollView {
-                DraftReaderContent(draft: d, allDrafts: model.boardDrafts)
+                DraftReaderContent(draft: d)
                     .padding()
             }
             .navigationTitle("草案")
