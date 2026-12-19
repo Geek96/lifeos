@@ -128,7 +128,7 @@ public struct AppVersionCard: Identifiable, Equatable, Sendable {
     public var body: String
 
     public static func parse(text: String, fileURL: URL) -> AppVersionCard? {
-        let doc = Frontmatter.parse(text)
+        let doc = Frontmatter.parse(DraftLinks.normalizeNewlines(text))
         let f = doc.fields
         guard f["type"] == "app-version" else { return nil }
         func field(_ k: String) -> String { (f[k] ?? "").trimmingCharacters(in: .whitespaces) }

@@ -23,4 +23,12 @@ import Testing
         let spans = MarkdownScan.inlineCodeSpans(in: line[...]).map { String(line[$0]) }
         #expect(spans == ["`x`", "``y ` z``"])
     }
+
+    @Test func manyUnclosedBackticksAreFast() {
+        let line = String(repeating: "` x ``", count: 20_000)
+        let clock = ContinuousClock()
+        var spans: [Range<String.Index>] = []
+        #expect(clock.measure { spans = MarkdownScan.inlineCodeSpans(in: line[...]) } < .seconds(1))
+        #expect(!spans.isEmpty)
+    }
 }

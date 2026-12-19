@@ -189,4 +189,12 @@ private func url(_ name: String) -> URL { URL(fileURLWithPath: "/v/派活/版本
         let c = AppVersionCard.parse(text: "---\ntype: app-version\n---\n", fileURL: url("C"))!
         #expect(c.versionLabel.isEmpty)
     }
+
+    @Test func normalizesCRLF() throws {
+        let text = "---\r\ntype: app-version\r\ntitle: L\r\nversion: 0.2.0\r\n---\r\n## 版本记录\r\n### v0.2.0 · 2026-12-19\r\n- 一条\r\n"
+        let c = try #require(AppVersionCard.parse(text: text, fileURL: url("L")))
+        #expect(c.version == "0.2.0")
+        #expect(c.entries.map(\.date) == ["2026-12-19"])
+        #expect(c.topUpdates() == ["一条"])
+    }
 }

@@ -34,27 +34,34 @@ public enum MarkdownScan {
     }
 
     /// 一行里的行内代码范围（含两边的反引号）。开头 n 个反引号要遇到正好 n 个反引号才闭合，配不上的反引号当普通字符。
+    /// 先把反引号串都找出来，再按长度各自往后挪指针配对，整体线性（很多没配上的反引号也不会变慢）。
     public static func inlineCodeSpans(in line: Substring) -> [Range<String.Index>] {
-        var out: [Range<String.Index>] = []
+        var runs: [(start: String.Index, end: String.Index, len: Int)] = []
         var i = line.startIndex
         while i < line.endIndex {
             guard line[i] == "`" else { i = line.index(after: i); continue }
-            let runEnd = line[i...].firstIndex { $0 != "`" } ?? line.endIndex
-            let n = line.distance(from: i, to: runEnd)
-            // 找下一个正好 n 个的反引号串
-            var j = runEnd
-            var closed: Range<String.Index>? = nil
-            while j < line.endIndex {
-                guard line[j] == "`" else { j = line.index(after: j); continue }
-                let e = line[j...].firstIndex { $0 != "`" } ?? line.endIndex
-                if line.distance(from: j, to: e) == n { closed = j..<e; break }
-                j = e
-            }
-            if let closed {
-                out.append(i..<closed.upperBound)
-                i = closed.upperBound
+            var e = i, n = 0
+            while e < line.endIndex, line[e] == "`" { e = line.index(after: e); n += 1 }
+            runs.append((i, e, n))
+            i = e
+        }
+        var byLen: [Int: [Int]] = [:]
+        for (k, r) in runs.enumerated() { byLen[r.len, default: []].append(k) }
+        var pointer: [Int: Int] = [:]
+        var out: [Range<String.Index>] = []
+        var k = 0
+        while k < runs.count {
+            let len = runs[k].len
+            let list = byLen[len]!
+            var p = pointer[len] ?? 0
+            while p < list.count, list[p] <= k { p += 1 }
+            pointer[len] = p
+            if p < list.count {
+                let close = list[p]
+                out.append(runs[k].start..<runs[close].end)
+                k = close + 1
             } else {
-                i = runEnd
+                k += 1
             }
         }
         return out

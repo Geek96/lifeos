@@ -174,4 +174,85 @@ private func draft(_ name: String, title: String? = nil, status: String? = nil, 
         try "正常".write(to: dir.appendingPathComponent("正常.md"), atomically: true, encoding: .utf8)
         #expect(BoardStore(vault: root).loadDrafts().map(\.name) == ["正常"])
     }
+
+    // MARK: - 审查第二轮
+
+    @Test func pathInsideExistingLinkTextIsUntouched() {
+        let drafts = [draft("a")]
+        for text in [
+            "[派活/草案/a.md](派活/草案/a.md)",
+            "[`派活/草案/a.md`](派活/草案/a.md)",
+            "[看 派活/草案/a](https://example.com/x)",
+            "[看 [嵌套] 派活/草案/a](https://example.com/(x))",
+        ] {
+            #expect(DraftLinks.linkify(text, drafts: drafts) == text, "\(text)")
+        }
+    }
+
+    @Test func referenceLinksAndAutolinksAreUntouched() {
+        let drafts = [draft("a")]
+        for text in [
+            "[派活/草案/a][ref]",
+            "[ref]: 派活/草案/a.md",
+            "   [ref]: <派活/草案/a.md> \"标题\"",
+            "<file:///v/派活/草案/a.md>",
+            "<https://example.com/派活/草案/a>",
+        ] {
+            #expect(DraftLinks.linkify(text, drafts: drafts) == text, "\(text)")
+        }
+        // 链接外面的照常换
+        #expect(DraftLinks.linkify("[看](https://x.y) 派活/草案/a", drafts: drafts)
+                == "[看](https://x.y) [派活/草案/a](lifeos-draft://open?name=a)")
+    }
+
+    @Test func fileNameJoinersAreNotBoundaries() {
+        let drafts = [draft("a")]
+        for text in ["派活/草案/a-v2.md", "派活/草案/a_old", "派活/草案/a/附件.png", "派活/草案/a.txt",
+                     "派活/草案/a+b", "派活/草案/a~1", "派活/草案/a.md.bak"] {
+            #expect(DraftLinks.referenced(in: text, drafts: drafts).isEmpty, "\(text)")
+        }
+        for text in ["派活/草案/a.", "派活/草案/a。", "派活/草案/a.md。", "派活/草案/a.)", "看 派活/草案/a，"] {
+            #expect(DraftLinks.referenced(in: text, drafts: drafts).count == 1, "\(text)")
+        }
+    }
+
+    @Test func plainParenthesesStillLink() {
+        let drafts = [draft("a")]
+        #expect(DraftLinks.linkify("(派活/草案/a)", drafts: drafts) == "([派活/草案/a](lifeos-draft://open?name=a))")
+        #expect(DraftLinks.linkify("（派活/草案/a.md）", drafts: drafts) == "（[派活/草案/a.md](lifeos-draft://open?name=a)）")
+    }
+
+    @Test func wikiAliasAndEscaping() {
+        let drafts = [draft("a"), draft(#"b\c"#)]
+        #expect(DraftLinks.linkify("[[a|]]", drafts: drafts) == "[a](lifeos-draft://open?name=a)")
+        #expect(DraftLinks.linkify("[[a| ]]", drafts: drafts) == "[a](lifeos-draft://open?name=a)")
+        let out = DraftLinks.linkify(#"[[a|x\y]]"#, drafts: drafts)
+        #expect(out.hasPrefix(#"[x\\y]("#))
+        // 转义后 Markdown 显示回原样的反斜杠
+        let attr = try? AttributedString(markdown: out, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        #expect(attr.map { String($0.characters) } == #"x\y"#)
+        // `]]` 只在同一行里找
+        #expect(DraftLinks.linkify("[[a\n]] 派活/草案/a", drafts: [draft("a")]).hasSuffix("[派活/草案/a](lifeos-draft://open?name=a)"))
+    }
+
+    @Test func normalizesCRLF() {
+        let drafts = [draft("a")]
+        #expect(DraftLinks.linkify("x\r\n```\r\n派活/草案/a\r\n```\r\n", drafts: drafts) == "x\n```\n派活/草案/a\n```\n")
+        let d = BoardDraft.parse(text: "---\r\ntitle: 标题\r\nstatus: 草案\r\n---\r\n# 正文\r\n", fileURL: URL(fileURLWithPath: "/v/派活/草案/x.md"), modified: .distantPast)
+        #expect(d.title == "标题")
+        #expect(d.status == "草案")
+        #expect(d.body == "# 正文")
+    }
+
+    @Test func manyUnclosedWikiOpenersAreFast() {
+        let text = String(repeating: "[[x ", count: 20_000) + " 派活/草案/a"
+        let clock = ContinuousClock()
+        var out = ""
+        let elapsed = clock.measure { out = DraftLinks.linkify(text, drafts: [draft("a")]) }
+        #expect(elapsed < .seconds(1), "\(elapsed)")
+        #expect(out.hasSuffix("[派活/草案/a](lifeos-draft://open?name=a)"))
+        // 很多没配上的单个方括号也不能变慢
+        let brackets = String(repeating: "[x ", count: 20_000)
+        #expect(clock.measure { _ = DraftLinks.linkify(brackets, drafts: [draft("a")]) } < .seconds(1))
+    }
 }
