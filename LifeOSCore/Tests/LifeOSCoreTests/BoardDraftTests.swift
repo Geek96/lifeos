@@ -168,4 +168,13 @@ private func draft(_ name: String, title: String? = nil, status: String? = nil, 
         let clock = ContinuousClock()
         #expect(clock.measure { _ = DraftLinks.rewriteTargets(text) } < .seconds(2))
     }
+
+    @Test func titleAnchorAndQueryAreNotPartOfName() {
+        #expect(DraftLinks.draftName(fromTarget: "派活/草案/x.md \"标题\"") == "x")
+        #expect(DraftLinks.draftName(fromTarget: "派活/草案/x.md '标题'") == "x")
+        #expect(DraftLinks.draftName(fromTarget: "<派活/草案/有 空格.md> \"t\"") == "有 空格")
+        #expect(DraftLinks.draftName(fromTarget: "派活/草案/x.md#节") == "x")
+        #expect(DraftLinks.draftName(fromTarget: "派活/草案/x.md?a=1") == "x")
+        #expect(DraftLinks.draftName(fromTarget: "派活/草案/计划 (2).md") == "计划 (2)")
+    }
 }

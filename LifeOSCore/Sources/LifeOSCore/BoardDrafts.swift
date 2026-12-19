@@ -1,11 +1,12 @@
 import Foundation
 
 // 看板的“草案”栏（2026-12-19）：给用户看、改、拍板的规格 / 方案 / 调研报告，固定放 `派活/草案/*.md`，由总管 agent 写。
-// App 只读：列出来、打开看全文；项目卡（和草案正文）里提到的 `派活/草案/xxx(.md)`、`[[xxx]]` 变成能点的链接。
+// App 只读：列出来、打开看全文；项目卡（和草案正文）里**标准 Markdown 链接** `[标题](派活/草案/xxx.md)` 点了在 App 里打开。
+// 不猜自由文本里的路径，也不认 `[[…]]`（12-19 定：写法由总管约束，见 AGENTS.md）。
 // 跳过隐藏文件和 Syncthing 冲突副本；文件夹不存在 = 空。
 
 public struct BoardDraft: Identifiable, Equatable, Sendable {
-    /// 文件名去掉 .md（项目卡里的路径、`[[…]]` 都按它对）
+    /// 文件名去掉 .md（标准链接的目标按它对）
     public var id: String { name }
     public var fileURL: URL
     public var name: String
@@ -82,8 +83,12 @@ public enum DraftLinks {
     /// 不在 `派活/草案/` 下面、或在它的子文件夹里的返回 nil
     public static func draftName(fromTarget raw: String) -> String? {
         var t = raw.trimmingCharacters(in: .whitespaces)
+        // 去掉链接 title：`x.md "标题"`、`x.md '标题'`、`x.md (标题)`、`<x.md> "标题"`
+        if let r = t.range(of: #"\s+("[^"]*"|'[^']*'|\([^)]*\))$"#, options: .regularExpression) { t.removeSubrange(r) }
         if t.hasPrefix("<"), t.hasSuffix(">") { t = String(t.dropFirst().dropLast()) }
         if t.hasPrefix("./") { t.removeFirst(2) }
+        // `#小节`、`?参数` 不是文件名的一部分（解码前截，`%23` 仍算名字里的字）
+        if let cut = t.firstIndex(where: { $0 == "#" || $0 == "?" }) { t = String(t[..<cut]) }
         if let decoded = t.removingPercentEncoding { t = decoded }
         guard t.hasPrefix(prefix) else { return nil }
         var name = String(t.dropFirst(prefix.count))
