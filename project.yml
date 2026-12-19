@@ -56,6 +56,7 @@ targets:
       - path: LifeOS/UI/Shared/Fmt.swift
       - path: LifeOS/UI/Shared/CardFace.swift
       - path: LifeOS/UI/Shared/MarkdownBlocks.swift
+      - path: LifeOS/UI/Shared/BoardShared.swift
     dependencies:
       - package: LifeOSCore
         products: [LifeOSCore]

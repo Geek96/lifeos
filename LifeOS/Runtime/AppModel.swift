@@ -8,10 +8,12 @@ import LifeOSCore
 @MainActor
 final class AppModel {
     enum Page: Hashable {
-        case today, week, month, inbox, notes, nutrition, fitness, rest, things, finance, travel, vision, cards, podcast
+        case today, week, month, inbox, notes, board, nutrition, fitness, rest, things, finance, travel, vision, cards, podcast
 
         /// 健康插件的三页：营养 / 健身与锻炼 / 时间管理（专注 + 休息与放松）
         var isHealth: Bool { self == .nutrition || self == .fitness || self == .rest }
+        /// 没选中事项时收起右栏的页：健康三页和看板
+        var hidesEmptyInspector: Bool { isHealth || self == .board }
     }
 
     /// 新建 / 编辑事项的 sheet
@@ -29,10 +31,11 @@ final class AppModel {
 
     var page: Page? = {
         #if DEBUG
-        // 调试：`-debugPage rest` 启动时直接打开时间管理页，`-debugPage podcast` 打开讲稿页
+        // 调试：`-debugPage rest` 启动时直接打开时间管理页，`-debugPage podcast` 打开讲稿页，`-debugPage board` 打开看板
         switch UserDefaults.standard.string(forKey: "debugPage") {
         case "rest": return .rest
         case "podcast": return .podcast
+        case "board": return .board
         default: break
         }
         #endif
@@ -80,6 +83,14 @@ final class AppModel {
     var openVisionID: String?
     var openProjectID: String?
     var openIdeaID: String?
+    /// 看板（只读）：项目卡、决策卡、草案（`派活/项目|决策|草案/`，总管 agent 写）
+    var boardProjects: [BoardProject] = []
+    var boardDecisions: [BoardDecision] = []
+    var boardDrafts: [BoardDraft] = []
+    /// 看板页正在看的卡片 / 草案（nil = 总览）。调试：`-debugBoardOpen draft:<文件名>|project:<标题>|decision:<标题>`
+    var boardOpen: BoardOpen? = nil
+    /// 看板里点进点出的来路（从项目卡点草案，返回回到项目卡）
+    var boardHistory: [BoardOpen] = []
     var lastLoad: Date?
 
     /// 周 / 月视图停在哪一天
@@ -92,6 +103,10 @@ final class AppModel {
     var captureFocusRequest = 0
     /// 每分钟走一次，让“现在”线和淡出跟上
     var clock = Date()
+
+    #if DEBUG
+    @ObservationIgnored private var debugBoardOpened = false
+    #endif
 
     let feedback = Feedback()
     private var watcher: VaultWatcher?
@@ -152,6 +167,16 @@ final class AppModel {
         vision = config.plugins.vision ? VisionStore(vault: root).load(calendar: calendar) : .empty
         if !config.plugins.vision && page == .vision { page = .today }
         loadCards(root)
+        let board = BoardStore(vault: root)
+        boardProjects = board.loadProjects()
+        boardDecisions = board.loadDecisions(calendar: calendar)
+        boardDrafts = board.loadDrafts()
+        #if DEBUG
+        if !debugBoardOpened, let arg = UserDefaults.standard.string(forKey: "debugBoardOpen") {
+            debugBoardOpened = true
+            boardOpen = BoardOpen(debugArgument: arg, projects: boardProjects, decisions: boardDecisions)
+        }
+        #endif
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {
             do {
                 snapshot = try CourseOSBridge.load(semester: semesterURL, calendar: calendar)

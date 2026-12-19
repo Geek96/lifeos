@@ -1,31 +1,58 @@
 import SwiftUI
 import LifeOSCore
 
-/// 正文显示：普通行按行内 Markdown 渲染（标题加粗、列表加圆点），`| … |` 表格画成真正的表格。
+/// 正文显示：普通行按行内 Markdown 渲染（标题加粗、列表加圆点），`| … |` 表格画成真正的表格，``` 围起来的画成等宽代码块。
+/// `largeHeadings` 打开时（读长文档用，比如看板的草案）`#` 标题单独成块、按级别放大。
+/// 文字里的 Markdown 链接能点，点了走环境里的 `openURL`（看板用它打开草案）。
 struct MarkdownBlocks: View {
     let text: String
+    var largeHeadings = false
 
     enum Block {
         case text(String)
         case table(MarkdownTable.Table)
+        case heading(Int, String)
+        case code(String)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            ForEach(Array(Self.split(text).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(Self.split(text, headings: largeHeadings).enumerated()), id: \.offset) { i, block in
                 switch block {
                 case .text(let s): Text(Self.inline(s)).textSelection(.enabled)
                 case .table(let t): MarkdownTableView(table: t)
+                case .heading(let level, let s):
+                    Text(Self.inline(s))
+                        .font(Self.headingFont(level))
+                        .padding(.top, i == 0 ? 0 : (level <= 2 ? Theme.Space.m : Theme.Space.xs))
+                        .textSelection(.enabled)
+                case .code(let s):
+                    // 不套横向滚动：手机 List 里和离屏截图都画得出来，长行自动折行
+                    Text(s).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(Theme.Space.s)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: Theme.Radius.small))
                 }
             }
         }
     }
 
-    /// 连续的 `|` 行是一张表（第二行得是分隔行），其余按段落归在一起
-    static func split(_ text: String) -> [Block] {
+    static func headingFont(_ level: Int) -> Font {
+        switch level {
+        case 1: .title2.bold()
+        case 2: .title3.bold()
+        default: .headline
+        }
+    }
+
+    /// 连续的 `|` 行是一张表（第二行得是分隔行），``` 之间原样当代码，其余按段落归在一起；
+    /// `headings` 时 `#` 开头的行单独成标题块
+    static func split(_ text: String, headings: Bool = false) -> [Block] {
         var out: [Block] = []
         var prose: [String] = []
         var rows: [String] = []
+        var code: [String]? = nil
         func flushProse() {
             let s = prose.joined(separator: "\n").trimmingCharacters(in: .newlines)
             if !s.trimmingCharacters(in: .whitespaces).isEmpty { out.append(.text(s)) }
@@ -42,23 +69,54 @@ struct MarkdownBlocks: View {
             rows = []
         }
         for line in text.components(separatedBy: "\n") {
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if var lines = code {
+                if t.hasPrefix("```") {
+                    out.append(.code(lines.joined(separator: "\n")))
+                    code = nil
+                } else {
+                    lines.append(line)
+                    code = lines
+                }
+                continue
+            }
+            if t.hasPrefix("```") {
+                flushRows()
+                flushProse()
+                code = []
+            } else if t.hasPrefix("|") {
                 rows.append(line)
+            } else if headings, t.hasPrefix("#"), let h = heading(t) {
+                flushRows()
+                flushProse()
+                out.append(.heading(h.0, h.1))
             } else {
                 flushRows()
                 prose.append(line)
             }
         }
+        if let lines = code { out.append(.code(lines.joined(separator: "\n"))) }
         flushRows()
         flushProse()
         return out
     }
 
+    /// `## 标题` → (2, "标题")；`#标签` 这种不算
+    static func heading(_ t: String) -> (Int, String)? {
+        let level = t.prefix(while: { $0 == "#" }).count
+        guard (1...6).contains(level) else { return nil }
+        let rest = t.dropFirst(level)
+        guard rest.first == " " else { return nil }
+        return (level, rest.trimmingCharacters(in: .whitespaces))
+    }
+
     static func inline(_ s: String) -> AttributedString {
         let lines = s.components(separatedBy: "\n").map { line -> String in
             let t = line.trimmingCharacters(in: .whitespaces)
+            // 嵌套列表保留缩进（每层两个空格）
+            let indent = String(repeating: "  ", count: line.prefix(while: { $0 == " " || $0 == "\t" }).count / 2)
             if t.hasPrefix("#") { return "**" + t.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces) + "**" }
-            if t.hasPrefix("- ") || t.hasPrefix("* ") { return "• " + t.dropFirst(2) }
+            if t.hasPrefix("- ") || t.hasPrefix("* ") { return indent + "• " + t.dropFirst(2) }
             if t.hasPrefix("> ") { return "_" + t.dropFirst(2) + "_" }
             return line
         }

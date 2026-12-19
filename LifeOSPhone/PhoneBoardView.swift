@@ -4,12 +4,15 @@ import LifeOSCore
 // 看板（2026-12-17，替代执行 Tab 的“派活”段）：上面“要你决定”的决策卡，下面各项目现状。
 // 数据是 Mac 上的总管 agent 写的 `派活/决策/*.md`、`派活/项目/*.md`（解析在 LifeOSCore/Board.swift）。
 // 看板只读（12-17 用户定：批复都在对话里告诉总管，只有总管写看板文件）。旧的派活列表从底部“旧派活与报告”进。
+// 草案栏（12-19）：`派活/草案/*.md`，点开读全文；项目卡里提到的 `派活/草案/…` 能点过去（`DraftLinks`，链接走 openURL）。
 
 /// 看板里的导航（不用 String，免得和推进来的旧派活列表的 String 目的地冲突）
 enum BoardRoute: Hashable {
     case decision(String)
     case project(String)
     case report(String)
+    /// 草案，按文件名（去掉 .md）
+    case draft(String)
     case oldDispatch
 }
 
@@ -37,13 +40,14 @@ extension PhoneModel {
 struct PhoneBoardView: View {
     @Environment(PhoneModel.self) private var model
     @State private var showDone = false
+    @State private var path: [BoardRoute] = []
 
     private var pending: [BoardDecision] { model.boardDecisions.filter(\.isPending) }
     private var open: [BoardProject] { model.boardProjects.filter { $0.status != .done } }
     private var done: [BoardProject] { model.boardProjects.filter { $0.status == .done } }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     if pending.isEmpty {
@@ -81,6 +85,19 @@ struct PhoneBoardView: View {
                 }
 
                 Section {
+                    if model.boardDrafts.isEmpty {
+                        Text("还没有草案").foregroundStyle(.secondary)
+                    }
+                    ForEach(model.boardDrafts) { d in
+                        NavigationLink(value: BoardRoute.draft(d.name)) { DraftRow(draft: d) }
+                    }
+                } header: {
+                    Text("草案")
+                } footer: {
+                    Text("要你看、改、拍板的规格和方案。只读，意见在对话里告诉总管。")
+                }
+
+                Section {
                     NavigationLink(value: BoardRoute.oldDispatch) {
                         Text("旧派活与报告").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -93,6 +110,7 @@ struct PhoneBoardView: View {
                 case .decision(let id): DecisionDetailView(id: id)
                 case .project(let id): ProjectDetailView(id: id)
                 case .report(let path): BoardReportView(path: path)
+                case .draft(let name): PhoneDraftView(name: name)
                 case .oldDispatch: PhoneDispatchView(embedded: true).navigationTitle("派活")
                 }
             }
@@ -101,10 +119,36 @@ struct PhoneBoardView: View {
                 ToolbarItem(placement: .topBarLeading) { SettingsButton() }
             }
             .refreshable { model.reload() }
-            .onAppear { model.reload() }
+            .onAppear {
+                model.reload()
+                openDebugRoute()
+            }
             .safeAreaInset(edge: .bottom) { PhoneNoticeBanner() }
         }
+        // 正文里的草案链接（`lifeos-draft://`）推进草案页，其他链接照常交给系统
+        .environment(\.openURL, OpenURLAction { url in
+            guard let name = DraftLinks.name(from: url) else { return .systemAction }
+            path.append(.draft(name))
+            return .handled
+        })
     }
+
+    /// 调试：`-debugBoardOpen draft:<文件名>` 打开某份草案，`project:<标题>` 打开某个项目卡（只在 Debug、只开一次）
+    private func openDebugRoute() {
+        #if DEBUG
+        guard path.isEmpty, !Self.debugOpened, let arg = UserDefaults.standard.string(forKey: "debugBoardOpen") else { return }
+        Self.debugOpened = true
+        if arg.hasPrefix("draft:") {
+            path = [.draft(String(arg.dropFirst(6)))]
+        } else if arg.hasPrefix("project:"), let p = model.boardProjects.first(where: { $0.title == String(arg.dropFirst(8)) }) {
+            path = [.project(p.id)]
+        }
+        #endif
+    }
+
+    #if DEBUG
+    @MainActor private static var debugOpened = false
+    #endif
 }
 
 private struct DecisionRow: View {
@@ -121,31 +165,6 @@ private struct DecisionRow: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
-        }
-    }
-}
-
-/// 状态点：等你 黄、卡住 红、进行中 绿、暂停 灰、完成 灰勾
-struct BoardStatusDot: View {
-    let status: BoardStatus
-
-    var body: some View {
-        Group {
-            if status == .done {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.gray)
-            } else {
-                Circle().fill(color).frame(width: 10, height: 10)
-            }
-        }
-        .accessibilityLabel(status.rawValue)
-    }
-
-    private var color: Color {
-        switch status {
-        case .waiting: .yellow
-        case .blocked: .red
-        case .active: .green
-        case .paused, .done: .gray
         }
     }
 }
@@ -247,7 +266,16 @@ struct ProjectDetailView: View {
                     ProjectMeta(project: p)
                 }
                 if !p.body.isEmpty {
-                    Section { MarkdownBlocks(text: p.body) }
+                    // 进展记录里的 `派活/草案/…` 变成链接，点了打开草案
+                    Section { MarkdownBlocks(text: DraftLinks.linkify(p.body, drafts: model.boardDrafts)) }
+                }
+                let refs = DraftLinks.referenced(in: [p.summary, p.next, p.body].joined(separator: "\n"), drafts: model.boardDrafts)
+                if !refs.isEmpty {
+                    Section("提到的草案") {
+                        ForEach(refs) { d in
+                            NavigationLink(value: BoardRoute.draft(d.name)) { DraftRow(draft: d) }
+                        }
+                    }
                 }
             }
             .navigationTitle(p.title)
@@ -277,5 +305,28 @@ private struct BoardReportView: View {
         }
         .navigationTitle((path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 草案
+
+/// 草案全文（只读）。按文件名找，草案被删 / 改名了就提示一句。
+private struct PhoneDraftView: View {
+    @Environment(PhoneModel.self) private var model
+    let name: String
+
+    var body: some View {
+        if let d = model.boardDrafts.first(where: { $0.name == name }) {
+            ScrollView {
+                DraftReaderContent(draft: d, allDrafts: model.boardDrafts)
+                    .padding()
+            }
+            .navigationTitle("草案")
+            .navigationBarTitleDisplayMode(.inline)
+            .refreshable { model.reload() }
+        } else {
+            ContentUnavailableView("没找到这份草案", systemImage: "doc.questionmark",
+                                   description: Text("派活/草案/\(name).md 可能改名或删掉了。"))
+        }
     }
 }
