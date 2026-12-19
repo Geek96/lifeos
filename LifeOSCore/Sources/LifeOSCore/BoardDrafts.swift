@@ -52,7 +52,8 @@ extension BoardStore {
     }
 }
 
-/// 文字里提到草案的地方：`派活/草案/名字` / `派活/草案/名字.md`（可以包在反引号里）、`[[名字]]`
+/// 文字里提到草案的地方：`派活/草案/名字` / `派活/草案/名字.md`（可以正好包在一对反引号里）、`[[名字]]` / `[[派活/草案/名字]]`。
+/// 代码块、行内代码、已经是 Markdown 链接目标的路径不动。
 public enum DraftLinks {
     public static let prefix = "派活/草案/"
     public static let scheme = "lifeos-draft"
@@ -83,47 +84,121 @@ public enum DraftLinks {
         var label: String
     }
 
+    /// 名字后面必须是边界：文本结束、空白、反引号、中英文标点或符号（不然 `派活/草案/abd` 会被当成草案 a）
+    static func isBoundary(_ c: Character) -> Bool {
+        if c.isWhitespace || c == "`" { return true }
+        return c.unicodeScalars.allSatisfy { CharacterSet.punctuationCharacters.contains($0) || CharacterSet.symbols.contains($0) }
+    }
+
+    /// `afterPrefix` 开始对上哪个草案名：从长到短试，名字后面（或 `.md` 后面）得是边界。返回名字和整段路径的结尾
+    static func matchName(in text: String, at afterPrefix: String.Index, byLength: [String]) -> (name: String, end: String.Index, hasMD: Bool)? {
+        for name in byLength where text[afterPrefix...].hasPrefix(name) {
+            let nameEnd = text.index(afterPrefix, offsetBy: name.count)
+            if text[nameEnd...].hasPrefix(".md") {
+                let mdEnd = text.index(nameEnd, offsetBy: 3)
+                if mdEnd == text.endIndex || isBoundary(text[mdEnd]) { return (name, mdEnd, true) }
+                continue   // `.mdx` 之类：这个名字不算
+            }
+            if nameEnd == text.endIndex || isBoundary(text[nameEnd]) { return (name, nameEnd, false) }
+        }
+        return nil
+    }
+
+    /// 不该动的地方：成对 ``` 代码块（连围栏行）、行内代码。
+    /// 例外：只有一对反引号、里面正好是一个草案路径的（`` `派活/草案/a.md` ``）不跳过，换成链接时连反引号一起换。
+    static func protectedRanges(in text: String, names: Set<String>) -> [Range<String.Index>] {
+        // 每行的范围（不含换行）
+        var lineRanges: [Range<String.Index>] = []
+        var start = text.startIndex
+        while true {
+            let end = text[start...].firstIndex(of: "\n") ?? text.endIndex
+            lineRanges.append(start..<end)
+            if end == text.endIndex { break }
+            start = text.index(after: end)
+        }
+        let lines = lineRanges.map { String(text[$0]) }
+        var out: [Range<String.Index>] = []
+        var inFence = Set<Int>()
+        for b in MarkdownScan.fencedBlocks(lines) {
+            out.append(lineRanges[b.open].lowerBound..<lineRanges[b.close].upperBound)
+            inFence.formUnion(b.open...b.close)
+        }
+        for (i, r) in lineRanges.enumerated() where !inFence.contains(i) {
+            for span in MarkdownScan.inlineCodeSpans(in: text[r]) {
+                if isBarePath(text[span], names: names) { continue }
+                out.append(span)
+            }
+        }
+        return out.sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    /// `` `派活/草案/名字(.md)` ``：一对单反引号里正好是一个已有草案的路径
+    static func isBarePath(_ span: Substring, names: Set<String>) -> Bool {
+        guard span.count > 2, span.hasPrefix("`"), span.hasSuffix("`"), !span.dropFirst().dropLast().contains("`") else { return false }
+        var inner = String(span.dropFirst().dropLast())
+        guard inner.hasPrefix(prefix) else { return false }
+        inner.removeFirst(prefix.count)
+        if inner.hasSuffix(".md") { inner.removeLast(3) }
+        return names.contains(inner)
+    }
+
     /// 找出所有对得上已有草案的地方。路径后面紧跟的文字也可能是文件名的一部分（文件名里有空格、括号），
-    /// 所以不按标点切，而是拿已有草案的名字去比，取最长的那个。
+    /// 所以不按标点切，而是拿已有草案的名字从长到短去比，名字后面得是边界。
+    /// 跳过：代码块和行内代码、已经是链接目标的（前一个字符是 `(`，包括 `](`）。
     static func matches(in text: String, names: [String]) -> [Match] {
         let byLength = names.sorted { $0.count > $1.count }
+        let nameSet = Set(names)
+        let skips = protectedRanges(in: text, names: nameSet)
+        var skipIndex = 0
         var out: [Match] = []
         var i = text.startIndex
         while i < text.endIndex {
+            // 跳过代码
+            while skipIndex < skips.count, skips[skipIndex].upperBound <= i { skipIndex += 1 }
+            if skipIndex < skips.count, skips[skipIndex].contains(i) {
+                i = skips[skipIndex].upperBound
+                continue
+            }
             let rest = text[i...]
             if rest.hasPrefix(prefix) {
+                // 已经是链接目标：`](派活/草案/…)`、`(派活/草案/…)`，或尖括号写法 `](<派活/草案/…>)`
+                let before = text[..<i]
+                let precededByParen = before.hasSuffix("(") || before.hasSuffix("(<")
                 let afterPrefix = text.index(i, offsetBy: prefix.count)
-                if let name = byLength.first(where: { text[afterPrefix...].hasPrefix($0) }) {
-                    var end = text.index(afterPrefix, offsetBy: name.count)
-                    if text[end...].hasPrefix(".md") { end = text.index(end, offsetBy: 3) }
+                if !precededByParen, let hit = matchName(in: text, at: afterPrefix, byLength: byLength) {
                     var start = i
-                    // 包在一对反引号里时连反引号一起换掉，不然链接会被当成代码
+                    var end = hit.end
+                    // 正好包在一对反引号里时连反引号一起换掉，不然链接会被当成代码
                     if start > text.startIndex, end < text.endIndex,
                        text[text.index(before: start)] == "`", text[end] == "`" {
                         start = text.index(before: start)
                         end = text.index(after: end)
                     }
-                    let label = String(text[i..<text.index(afterPrefix, offsetBy: name.count)])
-                        + (text[text.index(afterPrefix, offsetBy: name.count)...].hasPrefix(".md") ? ".md" : "")
-                    out.append(Match(range: start..<end, name: name, label: label))
+                    out.append(Match(range: start..<end, name: hit.name, label: String(text[i..<hit.end])))
                     i = end
                     continue
                 }
+                i = afterPrefix
+                continue
             } else if rest.hasPrefix("[[") {
                 let inner = text.index(i, offsetBy: 2)
-                if let close = text.range(of: "]]", range: inner..<text.endIndex) {
-                    // `[[名字|别名]]`、`[[名字#小节]]` 只取名字
+                if let close = text.range(of: "]]", range: inner..<text.endIndex),
+                   !text[inner..<close.lowerBound].contains("\n") {
+                    // `[[名字|别名]]`、`[[名字#小节]]` 只取名字；带 `派活/草案/` 前缀的先剥掉
                     let raw = String(text[inner..<close.lowerBound])
-                    let target = raw.split(separator: "|", maxSplits: 1).first.map(String.init) ?? raw
-                    let name = (target.split(separator: "#", maxSplits: 1).first.map(String.init) ?? target)
+                    let parts = raw.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+                    let target = parts.first.map(String.init) ?? raw
+                    var name = (target.split(separator: "#", maxSplits: 1).first.map(String.init) ?? target)
                         .trimmingCharacters(in: .whitespaces)
-                    let label = raw.contains("|") ? String(raw.split(separator: "|", maxSplits: 1)[1]) : name
-                    let bare = name.hasSuffix(".md") ? String(name.dropLast(3)) : name
-                    if names.contains(bare) {
-                        out.append(Match(range: i..<close.upperBound, name: bare, label: label))
-                        i = close.upperBound
-                        continue
+                    if name.hasPrefix(prefix) { name.removeFirst(prefix.count) }
+                    if name.hasSuffix(".md") { name.removeLast(3) }
+                    if nameSet.contains(name) {
+                        let label = parts.count == 2 ? String(parts[1]) : name
+                        out.append(Match(range: i..<close.upperBound, name: name, label: label))
                     }
+                    // 对不上的 `[[…]]` 整个原样留着，里面的路径也不再单独换
+                    i = close.upperBound
+                    continue
                 }
             }
             i = text.index(after: i)

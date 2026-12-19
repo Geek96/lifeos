@@ -5,23 +5,39 @@ import Foundation
 // 正文 `## 版本记录` 下每版一个 `### v0.6.3 · 2026-12-19`，下面列表是这版的更新，最新的在最上面。
 // App 只读；跳过隐藏文件和 Syncthing 冲突副本；文件夹不存在 = 空。
 
-/// 版本号：按点分开逐段比数字（0.10.0 > 0.9.9），段数不同时缺的当 0（1.2 == 1.2.0）。
-/// 每段只取开头的数字（`1.0.0-beta` 按 1.0.0 比）；前面可以带 v。
+/// 版本号：`主.次.补丁…` 加可选的 `-预发布`（前面可以带 v），整体要符合 `^\d+(\.\d+)*(-.+)?$`，数字只认 ASCII（中文、全角数字不算）。
+/// 比较按语义化版本（SemVer）：数字段逐段比（0.10.0 > 0.9.9），段数不同时缺的当 0（1.2 == 1.2.0）；
+/// 数字一样时带预发布后缀的比正式版小（1.0.0-beta < 1.0.0），两个都带时按点分开逐段比（数字段按数字、数字段 < 文字段、段少的小）。
 public struct VersionNumber: Comparable, Equatable, Sendable, CustomStringConvertible {
     public let parts: [Int]
+    /// `-` 后面的预发布后缀（没有为 nil）
+    public let prerelease: String?
     /// 原文（去掉前面的 v）
     public let text: String
 
     public init?(_ raw: String) {
         var t = raw.trimmingCharacters(in: .whitespaces)
-        if t.first == "v" || t.first == "V" { t.removeFirst() }
-        guard let first = t.first, first.isNumber else { return nil }
-        let parts = t.split(separator: ".", omittingEmptySubsequences: false).map { seg in
-            Int(seg.prefix(while: { $0.isASCII && $0.isNumber })) ?? 0
+        if let f = t.first, f == "v" || f == "V", t.dropFirst().first.map(Self.isDigit) == true { t.removeFirst() }
+        let core: Substring
+        var pre: String? = nil
+        if let dash = t.firstIndex(of: "-") {
+            core = t[..<dash]
+            let p = t[t.index(after: dash)...]
+            guard !p.isEmpty else { return nil }
+            pre = String(p)
+        } else {
+            core = t[...]
         }
+        let segs = core.split(separator: ".", omittingEmptySubsequences: false)
+        guard !segs.isEmpty, segs.allSatisfy({ !$0.isEmpty && $0.allSatisfy(Self.isDigit) }) else { return nil }
+        let parts = segs.compactMap { Int($0) }
+        guard parts.count == segs.count else { return nil }
         self.parts = parts
+        self.prerelease = pre
         self.text = t
     }
+
+    static func isDigit(_ c: Character) -> Bool { c.isASCII && c.isNumber }
 
     public var description: String { text }
 
@@ -34,30 +50,63 @@ public struct VersionNumber: Comparable, Equatable, Sendable, CustomStringConver
             let y = i < b.parts.count ? b.parts[i] : 0
             if x != y { return x < y ? -1 : 1 }
         }
-        return 0
+        switch (a.prerelease, b.prerelease) {
+        case (nil, nil): return 0
+        case (nil, _): return 1
+        case (_, nil): return -1
+        case let (pa?, pb?): return comparePrerelease(pa, pb)
+        }
+    }
+
+    /// SemVer 的预发布比较：按点分段；都是数字按数字比，数字段 < 文字段，文字段按字典序；前面都一样时段少的小
+    static func comparePrerelease(_ a: String, _ b: String) -> Int {
+        let xs = a.split(separator: ".", omittingEmptySubsequences: false)
+        let ys = b.split(separator: ".", omittingEmptySubsequences: false)
+        for (x, y) in zip(xs, ys) where x != y {
+            let nx = x.allSatisfy(isDigit) ? Int(x) : nil
+            let ny = y.allSatisfy(isDigit) ? Int(y) : nil
+            switch (nx, ny) {
+            case let (n?, m?): if n != m { return n < m ? -1 : 1 }
+            case (_?, nil): return -1
+            case (nil, _?): return 1
+            case (nil, nil): return x < y ? -1 : 1
+            }
+        }
+        return xs.count == ys.count ? 0 : (xs.count < ys.count ? -1 : 1)
     }
 }
 
 /// 版本记录里的一版
 public struct AppVersionEntry: Equatable, Sendable {
-    /// 版本号原文（去掉 v）
+    /// 版本号原文（去掉 v；标题只写了日期时为空）
     public var version: String
     /// 标题里版本号后面的文字（一般是日期），原样
     public var date: String
     /// 这一版下面的顶层列表项（去掉 `- `）
     public var items: [String]
 
-    /// `### v0.6.3 · 2026-12-19` → ("0.6.3", "2026-12-19")；也认 `- 2026-12-19`、`（2026-12-19）`、只写版本号。
-    /// 不是 `###` 或第一个词不是版本号的返回 nil。
+    /// `### v0.6.3 · 2026-12-19` → ("0.6.3", "2026-12-19")；也认 `- 2026-12-19`、`（2026-12-19）`、`：2026-12-19`、只写版本号。
+    /// 只写日期的 `### 2026-12-17` → ("", "2026-12-17")。不是 `###`、第一个词既不是版本号也不是日期的返回 nil。
     public static func parseHeading(_ line: String) -> (version: String, date: String)? {
         let t = line.trimmingCharacters(in: .whitespaces)
         guard t.hasPrefix("### ") else { return nil }
         let rest = t.dropFirst(4).trimmingCharacters(in: .whitespaces)
-        let token = rest.prefix { !$0.isWhitespace && !"·（(|—,，".contains($0) }
-        guard let v = VersionNumber(String(token)) else { return nil }
+        let token = String(rest.prefix { !$0.isWhitespace && !"·（(|—,，:：".contains($0) })
         let separators = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "·-—|:：,，（）()"))
+        // 日期在前：`2026-12-17` 也长得像“2026 加预发布后缀”，先当日期认
+        if isDate(token) {
+            return ("", rest.trimmingCharacters(in: separators))
+        }
+        guard let v = VersionNumber(token) else { return nil }
         let date = rest.dropFirst(token.count).trimmingCharacters(in: separators)
         return (v.text, date)
+    }
+
+    /// `YYYY-MM-DD`（ASCII 数字）
+    static func isDate(_ s: String) -> Bool {
+        let parts = s.split(separator: "-", omittingEmptySubsequences: false)
+        return parts.count == 3 && parts.map(\.count) == [4, 2, 2]
+            && parts.allSatisfy { $0.allSatisfy(VersionNumber.isDigit) }
     }
 }
 
@@ -84,7 +133,8 @@ public struct AppVersionCard: Identifiable, Equatable, Sendable {
         guard f["type"] == "app-version" else { return nil }
         func field(_ k: String) -> String { (f[k] ?? "").trimmingCharacters(in: .whitespaces) }
         var version = field("version")
-        if version.first == "v" || version.first == "V" { version.removeFirst() }
+        // 只有 v 后面跟数字时才去掉 v（`very` 之类原样）
+        if let f = version.first, f == "v" || f == "V", version.dropFirst().first.map(VersionNumber.isDigit) == true { version.removeFirst() }
         return AppVersionCard(
             fileURL: fileURL,
             title: field("title").isEmpty ? fileURL.deletingPathExtension().lastPathComponent : field("title"),
@@ -132,8 +182,14 @@ public struct AppVersionCard: Identifiable, Equatable, Sendable {
         return entries.first
     }
 
-    /// 卡片上显示的版本号：frontmatter 的 version，没写就用最上面那条记录的
-    public var displayVersion: String { version.isEmpty ? (entries.first?.version ?? "") : version }
+    /// 卡片上显示的版本号：frontmatter 的 version，没写就用最上面那条记录里第一个写了版本号的
+    public var displayVersion: String { version.isEmpty ? (entries.first { !$0.version.isEmpty }?.version ?? "") : version }
+
+    /// 界面上显示的版本：认得出的版本号前面加 v，认不出的（比如“未定版本”）原样，没有就空
+    public var versionLabel: String {
+        let v = displayVersion
+        return VersionNumber(v) != nil ? "v" + v : v
+    }
 
     /// 卡片上显示的日期：最新那一版标题里的日期，没有就用 updated
     public var displayDate: String {

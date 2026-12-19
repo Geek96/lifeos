@@ -415,6 +415,16 @@ enum BoardSnapshot {
     @MainActor
     static func runIfAsked(_ model: AppModel) async {
         guard let dir = UserDefaults.standard.string(forKey: "debugBoardSnapshot") else { return }
+        // 截图目录不能在 vault 里面（看板只读，不往 vault 写任何东西）
+        if let root = model.vaultRoot {
+            let d = URL(fileURLWithPath: dir).standardizedFileURL.resolvingSymlinksInPath().path
+            let v = root.standardizedFileURL.resolvingSymlinksInPath().path
+            if d == v || d.hasPrefix(v + "/") {
+                FileHandle.standardError.write(Data("debugBoardSnapshot：目录在 vault 里面，不写\n".utf8))
+                NSApp.terminate(nil)
+                return
+            }
+        }
         try? await Task.sleep(for: .seconds(2))
         var pages: [(String, BoardOpen?)] = [("board", nil)]
         let project = model.boardProjects.first { !DraftLinks.referenced(in: $0.body, drafts: model.boardDrafts).isEmpty }

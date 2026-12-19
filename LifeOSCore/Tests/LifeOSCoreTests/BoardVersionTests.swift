@@ -40,7 +40,7 @@ private func url(_ name: String) -> URL { URL(fileURLWithPath: "/v/派活/版本
         #expect(try v("v0.6.3") == v("0.6.3"))
         #expect(try v("1.2") == v("1.2.0"))
         #expect(try v("1.2.1") > v("1.2"))
-        #expect(try v("2.0.0-beta") == v("2.0.0"))
+        #expect(try v("2.0.0-beta") < v("2.0.0"))   // 预发布比正式版小
         #expect(try v("0.6.2") < v("0.6.10"))
         #expect(VersionNumber("") == nil)
         #expect(VersionNumber("最新") == nil)
@@ -135,5 +135,58 @@ private func url(_ name: String) -> URL { URL(fileURLWithPath: "/v/派活/版本
         let list = BoardStore(vault: root).loadVersions()
         #expect(list.map(\.title) == ["LifeOS", "Beta", "ReaderOS"])
         #expect(BoardStore(vault: root.appendingPathComponent("没有")).loadVersions().isEmpty)
+    }
+
+    // MARK: - 审查第一轮
+
+    @Test func versionMustStartWithASCIIDigits() {
+        #expect(VersionNumber("１.２.３") == nil)     // 全角数字
+        #expect(VersionNumber("三.0") == nil)          // 中文数字
+        #expect(VersionNumber("0.6") != nil)
+        #expect(VersionNumber("0.6.") == nil)
+        #expect(VersionNumber("0..6") == nil)
+        #expect(VersionNumber("0.6.3a") == nil)
+        #expect(VersionNumber("0.6.3-") == nil)
+        #expect(VersionNumber("v") == nil)
+        #expect(VersionNumber("very") == nil)
+    }
+
+    @Test func prereleaseSortsBeforeRelease() throws {
+        func v(_ s: String) throws -> VersionNumber { try #require(VersionNumber(s)) }
+        #expect(try v("1.0.0-beta") < v("1.0.0"))
+        #expect(try v("1.0.0-alpha") < v("1.0.0-alpha.1"))
+        #expect(try v("1.0.0-alpha.1") < v("1.0.0-alpha.beta"))
+        #expect(try v("1.0.0-beta.2") < v("1.0.0-beta.11"))
+        #expect(try v("1.0.0-rc.1") < v("1.0.0"))
+        #expect(try v("1.0.0-rc.1") > v("0.9.9"))
+        #expect(try v("1.0.0-beta").prerelease == "beta")
+        // 装的是预发布版、最新是正式版：算装的不是最新
+        let c = AppVersionCard.parse(text: "---\ntype: app-version\nversion: 1.0.0\ninstalled_phone: 1.0.0-rc.1\n---\n", fileURL: url("P"))!
+        #expect(c.outdatedInstalls.map(\.device) == ["手机"])
+    }
+
+    @Test func dateOnlyAndColonHeadings() {
+        #expect(AppVersionEntry.parseHeading("### 2026-12-17")! == ("", "2026-12-17"))
+        #expect(AppVersionEntry.parseHeading("### 2026-12-17 · 小修")! == ("", "2026-12-17 · 小修"))
+        #expect(AppVersionEntry.parseHeading("### v0.6.3：2026-12-19")! == ("0.6.3", "2026-12-19"))
+        #expect(AppVersionEntry.parseHeading("### v0.6.3:2026-12-19")! == ("0.6.3", "2026-12-19"))
+        #expect(AppVersionEntry.parseHeading("### v1.0.0-beta.1 · 2026-12-19")! == ("1.0.0-beta.1", "2026-12-19"))
+        #expect(AppVersionEntry.parseHeading("### １.０ · 全角") == nil)
+        // 只写日期的那版：版本号空，日期照常；卡片版本用下面第一条写了版本号的
+        let text = "---\ntype: app-version\n---\n## 版本记录\n### 2026-12-18\n- 只有日期\n### v0.5.0 · 2026-12-01\n- 旧\n"
+        let c = AppVersionCard.parse(text: text, fileURL: url("D"))!
+        #expect(c.entries.map(\.version) == ["", "0.5.0"])
+        #expect(c.displayVersion == "0.5.0")
+    }
+
+    @Test func versionLabelOnlyPrefixesRealVersions() {
+        let a = AppVersionCard.parse(text: "---\ntype: app-version\nversion: 未定版本\n---\n", fileURL: url("A"))!
+        #expect(a.version == "未定版本")
+        #expect(a.versionLabel == "未定版本")
+        #expect(a.outdatedInstalls.isEmpty)
+        let b = AppVersionCard.parse(text: "---\ntype: app-version\nversion: v0.6.3\n---\n", fileURL: url("B"))!
+        #expect(b.versionLabel == "v0.6.3")
+        let c = AppVersionCard.parse(text: "---\ntype: app-version\n---\n", fileURL: url("C"))!
+        #expect(c.versionLabel.isEmpty)
     }
 }

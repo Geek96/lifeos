@@ -118,8 +118,8 @@ struct VersionCardSummary: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
                 Text(card.title).font(.headline)
-                if !card.displayVersion.isEmpty {
-                    Text("v\(card.displayVersion)")
+                if !card.versionLabel.isEmpty {
+                    Text(card.versionLabel)
                         .font(.subheadline.weight(.semibold)).monospacedDigit()
                         .foregroundStyle(Theme.blue)
                 }
@@ -132,7 +132,8 @@ struct VersionCardSummary: View {
                 if !card.summary.isEmpty { Text(card.summary).font(.subheadline).foregroundStyle(.secondary) }
             } else {
                 ForEach(Array(top.enumerated()), id: \.offset) { _, item in
-                    Text("• " + item).font(.subheadline).lineLimit(2)
+                    // 更新条目里可能有 **加粗**、`代码`、链接，按行内 Markdown 显示
+                    Text(MarkdownBlocks.inline("• " + item)).font(.subheadline).lineLimit(2)
                 }
             }
             VersionOutdatedHints(card: card)
@@ -150,8 +151,8 @@ struct VersionDetailContent: View {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
                     Text(card.title).font(.title.bold())
-                    if !card.displayVersion.isEmpty {
-                        Text("v\(card.displayVersion)").font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.blue)
+                    if !card.versionLabel.isEmpty {
+                        Text(card.versionLabel).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.blue)
                     }
                 }
                 if !card.summary.isEmpty { Text(card.summary).foregroundStyle(.secondary) }

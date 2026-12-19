@@ -251,7 +251,8 @@ struct DecisionDetailView: View {
                 }
             }
             Section {
-                MarkdownBlocks(text: d.body)
+                // 和电脑版一样：正文里提到的草案能点开
+                MarkdownBlocks(text: DraftLinks.linkify(d.body, drafts: model.boardDrafts))
             }
             if let path = d.report, let root = model.vaultRoot, BoardStore(vault: root).reportURL(for: d) != nil {
                 Section {

@@ -53,6 +53,11 @@ struct MarkdownBlocks: View {
         var prose: [String] = []
         var rows: [String] = []
         var code: [String]? = nil
+        let lines = text.components(separatedBy: "\n")
+        // 只认成对的 ```：只剩一个没闭合的当普通文字（不然后面整篇都变成代码）
+        let fences = MarkdownScan.fencedBlocks(lines)
+        let opens = Set(fences.map(\.open))
+        let closes = Set(fences.map(\.close))
         func flushProse() {
             let s = prose.joined(separator: "\n").trimmingCharacters(in: .newlines)
             if !s.trimmingCharacters(in: .whitespaces).isEmpty { out.append(.text(s)) }
@@ -68,19 +73,19 @@ struct MarkdownBlocks: View {
             }
             rows = []
         }
-        for line in text.components(separatedBy: "\n") {
+        for (n, line) in lines.enumerated() {
             let t = line.trimmingCharacters(in: .whitespaces)
-            if var lines = code {
-                if t.hasPrefix("```") {
-                    out.append(.code(lines.joined(separator: "\n")))
+            if var body = code {
+                if closes.contains(n) {
+                    out.append(.code(body.joined(separator: "\n")))
                     code = nil
                 } else {
-                    lines.append(line)
-                    code = lines
+                    body.append(line)
+                    code = body
                 }
                 continue
             }
-            if t.hasPrefix("```") {
+            if opens.contains(n) {
                 flushRows()
                 flushProse()
                 code = []
@@ -95,7 +100,6 @@ struct MarkdownBlocks: View {
                 prose.append(line)
             }
         }
-        if let lines = code { out.append(.code(lines.joined(separator: "\n"))) }
         flushRows()
         flushProse()
         return out
@@ -113,8 +117,8 @@ struct MarkdownBlocks: View {
     static func inline(_ s: String) -> AttributedString {
         let lines = s.components(separatedBy: "\n").map { line -> String in
             let t = line.trimmingCharacters(in: .whitespaces)
-            // 嵌套列表保留缩进（每层两个空格）
-            let indent = String(repeating: "  ", count: line.prefix(while: { $0 == " " || $0 == "\t" }).count / 2)
+            // 嵌套列表保留缩进（tab 按 4 个空格算，显示时每 2 格缩进两个空格）
+            let indent = String(repeating: "  ", count: MarkdownScan.indentWidth(line) / 2)
             if t.hasPrefix("#") { return "**" + t.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces) + "**" }
             if t.hasPrefix("- ") || t.hasPrefix("* ") { return indent + "• " + t.dropFirst(2) }
             if t.hasPrefix("> ") { return "_" + t.dropFirst(2) + "_" }

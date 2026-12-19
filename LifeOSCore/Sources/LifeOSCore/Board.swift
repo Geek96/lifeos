@@ -211,10 +211,16 @@ public struct BoardStore: Sendable {
             && url.deletingLastPathComponent().standardizedFileURL.path == decisionsDir.standardizedFileURL.path
     }
 
-    /// 一层 .md，跳过隐藏文件和 Syncthing 冲突副本；文件夹不存在 = 空
+    /// 一层 .md，跳过隐藏文件、软链接和 Syncthing 冲突副本；文件夹不存在 = 空
     static func markdownFiles(in dir: URL) -> [URL] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil,
+        let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isRegularFileKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys,
                                                                   options: [.skipsHiddenFiles])) ?? []
-        return files.filter { $0.pathExtension == "md" && !DispatchStore.isConflictCopy($0) }
+        // 跳过软链接（可能指到文件夹外面）和不是普通文件的
+        return files.filter { url in
+            guard url.pathExtension == "md", !DispatchStore.isConflictCopy(url),
+                  let v = try? url.resourceValues(forKeys: Set(keys)) else { return false }
+            return v.isSymbolicLink != true && v.isRegularFile == true
+        }
     }
 }

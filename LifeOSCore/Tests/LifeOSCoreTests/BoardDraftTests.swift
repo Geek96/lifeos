@@ -109,4 +109,69 @@ private func draft(_ name: String, title: String? = nil, status: String? = nil, 
         #expect(DraftLinks.linkify("没有路径", drafts: drafts) == "没有路径")
         #expect(DraftLinks.name(from: URL(string: "https://example.com")!) == nil)
     }
+
+    // MARK: - 审查第一轮：linkify 要看 Markdown 上下文
+
+    @Test func leavesExistingLinksAlone() {
+        let drafts = [draft("a")]
+        let text = "看[这份](派活/草案/a.md)，或者 [别的](<派活/草案/a>)"
+        #expect(DraftLinks.linkify(text, drafts: drafts) == text)
+        #expect(DraftLinks.referenced(in: "[这份](派活/草案/a.md)", drafts: drafts).isEmpty)
+    }
+
+    @Test func skipsFencedCodeBlocks() {
+        let drafts = [draft("a")]
+        let text = "前面\n```\ncat 派活/草案/a.md\n```\n后面 派活/草案/a"
+        let out = DraftLinks.linkify(text, drafts: drafts)
+        #expect(out.contains("cat 派活/草案/a.md\n```"))
+        #expect(out.hasSuffix("后面 [派活/草案/a](lifeos-draft://open?name=a)"))
+        // 没闭合的 ``` 不算代码块，后面照常换
+        let open = DraftLinks.linkify("```\n派活/草案/a", drafts: drafts)
+        #expect(open.contains("lifeos-draft://"))
+    }
+
+    @Test func skipsLongerInlineCode() {
+        let drafts = [draft("a")]
+        let text = "跑 `ls 派活/草案/a.md | wc` 看看"
+        #expect(DraftLinks.linkify(text, drafts: drafts) == text)
+        // 双反引号的行内代码也跳过
+        let double = "跑 ``派活/草案/a`` 看看"
+        #expect(DraftLinks.linkify(double, drafts: drafts) == double)
+        // 正好只包着一个路径的，照样换成链接（连反引号一起换）
+        #expect(DraftLinks.linkify("看 `派活/草案/a.md`", drafts: drafts) == "看 [派活/草案/a.md](lifeos-draft://open?name=a)")
+    }
+
+    @Test func requiresBoundaryAfterName() {
+        let drafts = [draft("a")]
+        #expect(DraftLinks.linkify("派活/草案/abd", drafts: drafts) == "派活/草案/abd")
+        #expect(DraftLinks.linkify("派活/草案/a.mdx", drafts: drafts) == "派活/草案/a.mdx")
+        // 边界：结尾、空白、中英文标点
+        #expect(DraftLinks.referenced(in: "派活/草案/a", drafts: drafts).count == 1)
+        #expect(DraftLinks.referenced(in: "派活/草案/a，再说", drafts: drafts).count == 1)
+        #expect(DraftLinks.referenced(in: "派活/草案/a. Next", drafts: drafts).count == 1)
+        #expect(DraftLinks.referenced(in: "（派活/草案/a.md）", drafts: drafts).count == 1)
+        // 长名字对不上边界时退回短的
+        let two = [draft("a"), draft("ab")]
+        #expect(DraftLinks.referenced(in: "派活/草案/abc 和 派活/草案/a 。", drafts: two).map(\.name) == ["a"])
+    }
+
+    @Test func wikiLinkWithPrefix() {
+        let drafts = [draft("a")]
+        #expect(DraftLinks.linkify("见 [[派活/草案/a]]", drafts: drafts) == "见 [a](lifeos-draft://open?name=a)")
+        #expect(DraftLinks.linkify("见 [[派活/草案/a.md|这份]]", drafts: drafts) == "见 [这份](lifeos-draft://open?name=a)")
+        // 对不上的 [[…]] 原样留着，里面的路径不单独换
+        #expect(DraftLinks.linkify("[[派活/草案/b]]", drafts: drafts) == "[[派活/草案/b]]")
+    }
+
+    @Test func loadSkipsSymlinks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("drafts-link-\(UUID().uuidString)")
+        let dir = root.appendingPathComponent("派活/草案")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = root.appendingPathComponent("外面.md")
+        try "外面的文件".write(to: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("链接.md"), withDestinationURL: outside)
+        try "正常".write(to: dir.appendingPathComponent("正常.md"), atomically: true, encoding: .utf8)
+        #expect(BoardStore(vault: root).loadDrafts().map(\.name) == ["正常"])
+    }
 }
