@@ -13,6 +13,8 @@ enum BoardRoute: Hashable {
     case report(String)
     /// 草案，按文件名（去掉 .md）
     case draft(String)
+    /// 版本卡，按文件路径
+    case version(String)
     case oldDispatch
 }
 
@@ -48,6 +50,7 @@ struct PhoneBoardView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
+            ScrollViewReader { proxy in
             List {
                 Section {
                     if pending.isEmpty {
@@ -92,9 +95,22 @@ struct PhoneBoardView: View {
                         NavigationLink(value: BoardRoute.draft(d.name)) { DraftRow(draft: d) }
                     }
                 } header: {
-                    Text("草案")
+                    Text("草案").id("drafts")
                 } footer: {
                     Text("要你看、改、拍板的规格和方案。只读，意见在对话里告诉总管。")
+                }
+
+                Section {
+                    if model.boardVersions.isEmpty {
+                        Text("还没有版本卡").foregroundStyle(.secondary)
+                    }
+                    ForEach(model.boardVersions) { c in
+                        NavigationLink(value: BoardRoute.version(c.id)) { VersionCardSummary(card: c) }
+                    }
+                } header: {
+                    Text("版本").id("versions")
+                } footer: {
+                    Text("每个 App 的最新版本和这版主要更新，点开看完整记录。")
                 }
 
                 Section {
@@ -111,6 +127,7 @@ struct PhoneBoardView: View {
                 case .project(let id): ProjectDetailView(id: id)
                 case .report(let path): BoardReportView(path: path)
                 case .draft(let name): PhoneDraftView(name: name)
+                case .version(let id): PhoneVersionView(id: id)
                 case .oldDispatch: PhoneDispatchView(embedded: true).navigationTitle("派活")
                 }
             }
@@ -122,6 +139,13 @@ struct PhoneBoardView: View {
             .onAppear {
                 model.reload()
                 openDebugRoute()
+                #if DEBUG
+                // 调试：`-debugBoardScroll drafts|versions` 打开后滚到草案 / 版本那一节（截图用）
+                if let anchor = UserDefaults.standard.string(forKey: "debugBoardScroll") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo(anchor, anchor: .top) }
+                }
+                #endif
+            }
             }
             .safeAreaInset(edge: .bottom) { PhoneNoticeBanner() }
         }
@@ -133,13 +157,15 @@ struct PhoneBoardView: View {
         })
     }
 
-    /// 调试：`-debugBoardOpen draft:<文件名>` 打开某份草案，`project:<标题>` 打开某个项目卡（只在 Debug、只开一次）
+    /// 调试：`-debugBoardOpen draft:<文件名>` 打开某份草案，`project:<标题>` 打开某个项目卡，`version:<App 名>` 打开某张版本卡（只在 Debug、只开一次）
     private func openDebugRoute() {
         #if DEBUG
         guard path.isEmpty, !Self.debugOpened, let arg = UserDefaults.standard.string(forKey: "debugBoardOpen") else { return }
         Self.debugOpened = true
         if arg.hasPrefix("draft:") {
             path = [.draft(String(arg.dropFirst(6)))]
+        } else if arg.hasPrefix("version:"), let c = model.boardVersions.first(where: { $0.title == String(arg.dropFirst(8)) }) {
+            path = [.version(c.id)]
         } else if arg.hasPrefix("project:"), let p = model.boardProjects.first(where: { $0.title == String(arg.dropFirst(8)) }) {
             path = [.project(p.id)]
         }
@@ -327,6 +353,27 @@ private struct PhoneDraftView: View {
         } else {
             ContentUnavailableView("没找到这份草案", systemImage: "doc.questionmark",
                                    description: Text("派活/草案/\(name).md 可能改名或删掉了。"))
+        }
+    }
+}
+
+// MARK: - 版本
+
+/// 版本卡的完整版本记录（只读）
+private struct PhoneVersionView: View {
+    @Environment(PhoneModel.self) private var model
+    let id: String
+
+    var body: some View {
+        if let c = model.boardVersions.first(where: { $0.id == id }) {
+            ScrollView {
+                VersionDetailContent(card: c).padding()
+            }
+            .navigationTitle("版本")
+            .navigationBarTitleDisplayMode(.inline)
+            .refreshable { model.reload() }
+        } else {
+            ContentUnavailableView("这张版本卡已经不在了", systemImage: "shippingbox")
         }
     }
 }

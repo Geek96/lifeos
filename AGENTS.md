@@ -117,10 +117,10 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   `approve`（`## 批准` 追加 `- [x] 原文`，已勾过不重复）、`setState`、`setKeep`（“留着”，`keep: true` / 删掉这一行）。
   界面 `LifeOSPhone/PhoneDispatchView.swift`：列表分组（已收 / 已取消折叠）、新建 sheet（项目 → 一句话 → 紧急 → 预算 → 派）、详情（指令、回复、需要你批的批准按钮、
   报告用 `MarkdownBlocks` 渲染、照这个继续 / 回复… / 分享全文 / 留着 / 已收 / 取消）。没有未读红点、逾期红字。归档由 runner 做，文件没了列表里自然消失。
-  调试：`-debugTab 4 -executeSegment 看板`，再点底部“旧派活与报告”（`-debugDispatch` 只在旧派活列表自己是根视图时有用，现在推进来后不再生效）。
+  调试：`-debugTab 4 -executeSegment 看板`（看板再加 `-debugBoardOpen draft:<文件名>|project:<标题>|version:<App 名>` 直接打开、`-debugBoardScroll drafts|versions` 滚到那一节），再点底部“旧派活与报告”（`-debugDispatch` 只在旧派活列表自己是根视图时有用，现在推进来后不再生效）。
 - **看板**（2026-12-17，替代执行 Tab 的“派活”段；`ExecuteSegment.board`，分段 专注 / 看板）：界面 `LifeOSPhone/PhoneBoardView.swift`，
   上面“要你决定”（`state: 等你` 的决策卡，按 effort ⚡ → ✍️ → 🧠、再按 created 排，标题旁数量）、下面“项目”（按 等你 / 卡住 / 进行中 / 暂停 / 完成，
-  同状态按 `order` 再按标题；完成折叠成“已完成 N 个”）、底部小链接“旧派活与报告”推进原来的 `PhoneDispatchView(embedded: true)`。下拉刷新和每次出现都重读。
+  同状态按 `order` 再按标题；完成折叠成“已完成 N 个”）、“草案”、“版本”（见下）、底部小链接“旧派活与报告”推进原来的 `PhoneDispatchView(embedded: true)`。下拉刷新和每次出现都重读。
   解析与写入在 `LifeOSCore/Board.swift`（`BoardStore`，测试 `BoardTests.swift`），跳过 `.sync-conflict-` 副本，文件夹不存在 = 空。
   - `派活/项目/*.md`：frontmatter `type: project-board`、`title`、`status`（等你 / 卡住 / 进行中 / 暂停 / 完成，认不出当进行中）、`summary`、`next`、`owner`、
     `updated`（原样显示）、`order`（可选整数，小的在前）；正文 `## 进展记录` 下按时间写的列表，手机原样渲染。手机只读。
@@ -128,6 +128,19 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
     正文 `## 背景`、`## 总管建议`、`## 你的决定`。**12-17 起手机只读**（用户定：批复都在对话里告诉总管，只有总管写看板文件，避免 Syncthing 冲突）；
     `BoardStore.answer`（在 `## 你的决定` 下追加一行）还留在 LifeOSCore 里、有测试，但界面不再调用。
     这一节有 `- ` 行就显示“已回复，等总管处理”。
+  - **草案**（2026-12-19）：`派活/草案/*.md`，要用户看、改、拍板的规格 / 方案 / 调研报告，总管写。`LifeOSCore/BoardDrafts.swift`：`BoardStore.loadDrafts`（一层 .md，跳过隐藏文件和冲突副本），
+    `BoardDraft` 标题取 frontmatter `title`、没有用文件名，`status` 显示成小标签，按文件修改时间新的在前（同时间按标题）。点开用 `DraftReaderContent`（`MarkdownBlocks(largeHeadings: true)`）读全文。
+    `DraftLinks`：项目卡 / 决策卡 / 草案正文里的 `派活/草案/名字`（带不带 `.md`、包不包反引号）和 `[[名字]]`，按已有草案名取最长匹配，换成 `lifeos-draft://open?name=…` 链接；
+    看板在 NavigationStack（手机）/ BoardView（电脑）上挂 `openURL`，点了推进草案页。项目卡详情另列“提到的草案”。测试 `BoardDraftTests.swift`。
+  - **版本**（2026-12-19）：`派活/版本/{App名}.md`（`type: app-version`），每个自家 App 一张卡，总管写。`LifeOSCore/BoardVersions.swift`：`BoardStore.loadVersions`（按 `order` 再按标题，跳过冲突副本），
+    `AppVersionCard`：frontmatter `title`（没有用文件名）、`version`、`updated`、可选 `repo` / `platforms` / `installed_mac` / `installed_phone` / `summary` / `order`；
+    正文 `## 版本记录` 下每版 `### v0.6.3 · 2026-12-19`（`AppVersionEntry.parseHeading`，也认 ` - 日期`、`（日期）`、只写版本号），下面的顶层 `- ` 是这版的更新。
+    `VersionNumber` 按点逐段比数字（0.10.0 > 0.9.9，1.2 == 1.2.0，前面可带 v）。卡片（`VersionCardSummary`）显示名字、版本、日期、最新那版（和 `version` 对上的那条，对不上取最上面）前 3 条；
+    `installed_*` 比 `version` 旧时标“装的不是最新（装的 x）”，没写或认不出不显示。点开 `VersionDetailContent` 看整份记录。测试 `BoardVersionTests.swift`。
+  - 看板两端共用的小视图在 `LifeOS/UI/Shared/BoardShared.swift`（状态点、草案行、草案阅读、版本卡），只拿数据、不依赖 AppModel / PhoneModel。**看板（含草案、版本）两端都只读，不写任何文件。**
+  - **电脑版看板**（2026-12-19）：左栏“随手 → 看板”（`AppModel.Page.board`，`LifeOS/UI/BoardViews.swift`），要你决定（已定的折叠）、项目（完成的折叠；详情 summary / next / 提到的草案 / 进展记录）、草案、版本；
+    详情页顶上返回回到来路（`AppModel.boardOpen` / `boardHistory`）。没选中事项时收起右栏（`Page.hidesEmptyInspector`）。数据在 `AppModel.reload` 里读，vault 有变化自动刷新。
+    调试：`-debugPage board`、`-debugBoardOpen draft:<文件名>|project:<标题>|decision:<标题>|version:<App 名>`、`-debugBoardSnapshot <目录>`（离屏画总览和各详情页 PNG 后退出；ImageRenderer 画不出按钮，返回按钮那里是黄色占位）。
   专注、训练、睡眠的读写在 `LifeOSCore/PhoneRecords.swift`，都经 `SafeFileWrite.update`（NSFileCoordinator 里从磁盘重读 → 改 → 写到 App 临时目录再 rename）：
   - 专注：`FocusStore.append` 往 `健康/专注/当天.md` 追加一行（只有手机写这个文件夹）。界面 `PhoneFocusView.swift`（底栏“专注”），
     状态 `FocusModel.swift`：时长 = 预设 25/45/60/90 分钟 + 拨盘（`MinuteDial`，5–180 分钟、每格 5 分钟，一圈 180；沿圆环拖或点 − / +）或正计时；
@@ -187,6 +200,11 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   `-debugNutritionPage 1|2` 打开营养页的 食谱 / 购物清单，`-debugRecipe <名字>` 打开某个食谱，
   `-debugToggleShopping <那一项的文字>` 启动时勾 / 取消一次（只对 `-debugVaultPath` 指的副本，测勾选写回用）。
   模拟器读 `~/Desktop` 会卡在系统授权上，先把 vault 复制到别处再指过去。
+
+## 版本号
+
+2026-12-19 起按语义化版本（Semantic Versioning）：`project.yml` 里两个 target 的 `MARKETING_VERSION` 一起改——加功能升中间一位（0.1.0 → 0.2.0）、只修 bug 升最后一位；
+`CURRENT_PROJECT_VERSION` 每次发版 +1。commit message 末尾写 `(v0.2.0)`。
 
 ## 签名
 

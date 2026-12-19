@@ -94,3 +94,81 @@ struct DraftReaderContent: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+// MARK: - 版本
+
+/// “装的不是最新”的小提示（没写 installed_* 或已是最新就什么都不显示）
+struct VersionOutdatedHints: View {
+    let card: AppVersionCard
+
+    var body: some View {
+        ForEach(card.outdatedInstalls, id: \.device) { hint in
+            Label("\(hint.device)装的不是最新（装的 \(hint.installed)）", systemImage: "arrow.down.circle")
+                .font(.caption)
+                .foregroundStyle(Theme.orange)
+        }
+    }
+}
+
+/// 版本卡摘要：名字、最新版本号、日期、最新那一版的前 3 条更新、装的不是最新的提示
+struct VersionCardSummary: View {
+    let card: AppVersionCard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                Text(card.title).font(.headline)
+                if !card.displayVersion.isEmpty {
+                    Text("v\(card.displayVersion)")
+                        .font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(Theme.blue)
+                }
+                if !card.displayDate.isEmpty {
+                    Text(card.displayDate).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            let top = card.topUpdates(3)
+            if top.isEmpty {
+                if !card.summary.isEmpty { Text(card.summary).font(.subheadline).foregroundStyle(.secondary) }
+            } else {
+                ForEach(Array(top.enumerated()), id: \.offset) { _, item in
+                    Text("• " + item).font(.subheadline).lineLimit(2)
+                }
+            }
+            VersionOutdatedHints(card: card)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 版本卡全文：名字、版本、平台、仓库、装的情况，然后整份版本记录
+struct VersionDetailContent: View {
+    let card: AppVersionCard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                    Text(card.title).font(.title.bold())
+                    if !card.displayVersion.isEmpty {
+                        Text("v\(card.displayVersion)").font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.blue)
+                    }
+                }
+                if !card.summary.isEmpty { Text(card.summary).foregroundStyle(.secondary) }
+                let meta = [card.platforms, card.repo,
+                            card.installedMac.isEmpty ? "" : "Mac 装的 \(card.installedMac)",
+                            card.installedPhone.isEmpty ? "" : "手机装的 \(card.installedPhone)",
+                            card.updated.isEmpty ? "" : "卡片更新 \(card.updated)"].filter { !$0.isEmpty }
+                if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+                VersionOutdatedHints(card: card)
+            }
+            Divider()
+            if card.body.isEmpty {
+                Text("还没有版本记录").foregroundStyle(.secondary)
+            } else {
+                MarkdownBlocks(text: card.body, largeHeadings: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

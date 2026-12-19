@@ -87,7 +87,8 @@ final class AppModel {
     var boardProjects: [BoardProject] = []
     var boardDecisions: [BoardDecision] = []
     var boardDrafts: [BoardDraft] = []
-    /// 看板页正在看的卡片 / 草案（nil = 总览）。调试：`-debugBoardOpen draft:<文件名>|project:<标题>|decision:<标题>`
+    var boardVersions: [AppVersionCard] = []
+    /// 看板页正在看的卡片 / 草案（nil = 总览）。调试：`-debugBoardOpen draft:<文件名>|project:<标题>|decision:<标题>|version:<App 名>`
     var boardOpen: BoardOpen? = nil
     /// 看板里点进点出的来路（从项目卡点草案，返回回到项目卡）
     var boardHistory: [BoardOpen] = []
@@ -171,10 +172,11 @@ final class AppModel {
         boardProjects = board.loadProjects()
         boardDecisions = board.loadDecisions(calendar: calendar)
         boardDrafts = board.loadDrafts()
+        boardVersions = board.loadVersions()
         #if DEBUG
         if !debugBoardOpened, let arg = UserDefaults.standard.string(forKey: "debugBoardOpen") {
             debugBoardOpened = true
-            boardOpen = BoardOpen(debugArgument: arg, projects: boardProjects, decisions: boardDecisions)
+            boardOpen = BoardOpen(debugArgument: arg, projects: boardProjects, decisions: boardDecisions, versions: boardVersions)
         }
         #endif
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {

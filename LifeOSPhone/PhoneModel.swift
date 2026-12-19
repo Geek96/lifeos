@@ -41,6 +41,8 @@ final class PhoneModel {
     var boardDecisions: [BoardDecision] = []
     /// 看板的草案栏（`派活/草案/*.md`，只读，改得新的在前）
     var boardDrafts: [BoardDraft] = []
+    /// 看板的版本栏（`派活/版本/*.md`，只读）
+    var boardVersions: [AppVersionCard] = []
     var lastLoad: Date?
     var clock = Date()
     /// 一句短提示（勾购物清单没写成时），几秒后自己消失
@@ -137,6 +139,7 @@ final class PhoneModel {
         boardProjects = BoardStore(vault: root).loadProjects()
         boardDecisions = BoardStore(vault: root).loadDecisions(calendar: calendar)
         boardDrafts = BoardStore(vault: root).loadDrafts()
+        boardVersions = BoardStore(vault: root).loadVersions()
         finals = config.courseos.resolvedSemesterURL(vault: root).map { FinalsProgress.load(semester: $0) } ?? []
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {
             do {

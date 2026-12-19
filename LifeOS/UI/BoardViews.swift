@@ -3,7 +3,7 @@ import AppKit
 import LifeOSCore
 
 // 电脑版看板（2026-12-19）：和手机“执行 → 看板”同一份数据（解析在 LifeOSCore/Board.swift、BoardDrafts.swift）。
-// 左栏“随手 → 看板”：要你决定（决策卡）、项目（项目卡）、草案（`派活/草案/`，能打开读全文）。
+// 左栏“随手 → 看板”：要你决定（决策卡）、项目（项目卡）、草案（`派活/草案/`，能打开读全文）、版本（`派活/版本/`，BoardVersions.swift）。
 // 只读：批复和修改意见都在对话里告诉总管，只有总管写这些文件。这里没有任何写入。
 
 /// 看板页正在看什么
@@ -12,13 +12,16 @@ enum BoardOpen: Hashable {
     case decision(String)
     case draft(String)
     case report(String)
+    case version(String)
 
-    /// 调试参数 `-debugBoardOpen draft:<文件名>|project:<标题>|decision:<标题>`
-    init?(debugArgument arg: String, projects: [BoardProject], decisions: [BoardDecision]) {
+    /// 调试参数 `-debugBoardOpen draft:<文件名>|project:<标题>|decision:<标题>|version:<App 名>`
+    init?(debugArgument arg: String, projects: [BoardProject], decisions: [BoardDecision], versions: [AppVersionCard] = []) {
         if arg.hasPrefix("draft:") {
             self = .draft(String(arg.dropFirst(6)))
         } else if arg.hasPrefix("project:"), let p = projects.first(where: { $0.title == String(arg.dropFirst(8)) }) {
             self = .project(p.id)
+        } else if arg.hasPrefix("version:"), let c = versions.first(where: { $0.title == String(arg.dropFirst(8)) }) {
+            self = .version(c.id)
         } else if arg.hasPrefix("decision:"), let d = decisions.first(where: { $0.title == String(arg.dropFirst(9)) }) {
             self = .decision(d.id)
         } else {
@@ -74,6 +77,7 @@ struct BoardPageContent: View {
             case .decision(let id): BoardDecisionDetail(id: id)
             case .draft(let name): BoardDraftDetail(name: name)
             case .report(let path): BoardReportDetail(path: path)
+            case .version(let id): BoardVersionDetail(id: id)
             case nil: BoardOverview()
             }
         }
@@ -153,6 +157,19 @@ private struct BoardOverview: View {
                 }
                 ForEach(model.boardDrafts) { d in
                     BoardCardButton { model.openBoard(.draft(d.name)) } label: { DraftRow(draft: d) }
+                }
+            }
+
+            BoardSection(title: "版本", count: nil,
+                         footnote: "每个 App 的最新版本和这版主要更新（派活/版本/），点开看完整记录。") {
+                if model.boardVersions.isEmpty {
+                    Text("还没有版本卡").foregroundStyle(.secondary)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: Theme.Space.m, alignment: .top)],
+                          alignment: .leading, spacing: Theme.Space.m) {
+                    ForEach(model.boardVersions) { c in
+                        BoardCardButton { model.openBoard(.version(c.id)) } label: { VersionCardSummary(card: c) }
+                    }
                 }
             }
         }
@@ -275,7 +292,7 @@ private struct BoardBackButton: View {
         case .project(let id): model.boardProjects.first { $0.id == id }?.title ?? "看板"
         case .decision: "要你决定"
         case .draft: "草案"
-        case .report, nil: "看板"
+        case .report, .version, nil: "看板"
         }
     }
 }
@@ -376,8 +393,23 @@ private struct BoardReportDetail: View {
     }
 }
 
+private struct BoardVersionDetail: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+
+    var body: some View {
+        BoardBackButton()
+        if let c = model.boardVersions.first(where: { $0.id == id }) {
+            VersionDetailContent(card: c)
+                .contextMenu { Button("在访达中显示") { model.reveal(c.fileURL) } }
+        } else {
+            ContentUnavailableView("这张版本卡已经不在了", systemImage: "shippingbox")
+        }
+    }
+}
+
 #if DEBUG
-/// 调试：`-debugBoardSnapshot 目录` 启动后把看板总览、第一个有草案链接的项目卡、每份草案、第一张决策卡离屏画成 PNG，然后退出
+/// 调试：`-debugBoardSnapshot 目录` 启动后把看板总览、第一个有草案链接的项目卡、每份草案、第一张决策卡、第一张版本卡离屏画成 PNG，然后退出
 /// （没有截屏权限、或屏幕锁着窗口不画时用来看样子）
 enum BoardSnapshot {
     @MainActor
@@ -390,6 +422,7 @@ enum BoardSnapshot {
         if let project { pages.append(("board_project", .project(project.id))) }
         for (i, d) in model.boardDrafts.enumerated() { pages.append(("board_draft\(i + 1)", .draft(d.name))) }
         if let d = model.boardDecisions.first { pages.append(("board_decision", .decision(d.id))) }
+        if let c = model.boardVersions.first { pages.append(("board_version", .version(c.id))) }
         for (name, open) in pages {
             let view = BoardPageContent(open: open)
                 .environment(model)
