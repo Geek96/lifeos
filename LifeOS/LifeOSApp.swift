@@ -20,6 +20,7 @@ struct LifeOSApp: App {
                     model.boot()
                     #if DEBUG
                     await FocusSnapshot.runIfAsked(model)
+                    await BoardSnapshot.runIfAsked(model)
                     #endif
                 }
         }

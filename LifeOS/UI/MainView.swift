@@ -42,7 +42,7 @@ struct MainView: View {
                             model.newItem(kind: .event)
                         }
                         .help("新建约定（⌘N）；点箭头选期限或时间窗")
-                        if model.page?.isHealth != true || model.selected != nil {
+                        if model.page?.hidesEmptyInspector != true || model.selected != nil {
                             Button {
                                 model.showInspector.toggle()
                             } label: {
@@ -52,9 +52,9 @@ struct MainView: View {
                         }
                     }
                 }
-                // 健康三页没选中东西时收起右栏，把宽度让给图表（点了训练事项照常打开）
+                // 健康三页、看板没选中东西时收起右栏，把宽度让给内容（点了训练事项照常打开）
                 .inspector(isPresented: Binding(
-                    get: { model.showInspector && (model.page?.isHealth != true || model.selected != nil) },
+                    get: { model.showInspector && (model.page?.hidesEmptyInspector != true || model.selected != nil) },
                     set: { model.showInspector = $0 })) {
                     InspectorView()
                         .frame(minWidth: 300)
@@ -99,6 +99,7 @@ struct ContentView: View {
             case .month: MonthView()
             case .inbox: InboxView()
             case .notes: NotesView()
+            case .board: BoardView()
             case .nutrition: NutritionView()
             case .fitness: FitnessView()
             case .rest: RestView()

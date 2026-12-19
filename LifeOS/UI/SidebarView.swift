@@ -1,7 +1,7 @@
 import SwiftUI
 import LifeOSCore
 
-/// 左栏：日历视图 / 收件箱 / 备忘；“图层”控制课程信息显示哪些；底部 CourseOS 联动状态与设置。
+/// 左栏：日历视图 / 收件箱 / 备忘 / 看板（只读）；“图层”控制课程信息显示哪些；底部 CourseOS 联动状态与设置。
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
 
@@ -27,6 +27,20 @@ struct SidebarView: View {
                 } icon: { Image(systemName: "tray") }
                 .tag(AppModel.Page.inbox)
                 Label("备忘", systemImage: "note.text").tag(AppModel.Page.notes)
+                Label {
+                    HStack {
+                        Text("看板")
+                        Spacer()
+                        let pending = model.boardDecisions.filter(\.isPending).count
+                        if pending > 0 {
+                            Text("\(pending)")
+                                .font(.caption.weight(.semibold)).monospacedDigit()
+                                .tagCapsule(.secondary, horizontal: 7, vertical: 1)
+                                .accessibilityLabel("\(pending) 件要你决定")
+                        }
+                    }
+                } icon: { Image(systemName: "rectangle.3.group") }
+                .tag(AppModel.Page.board)
             }
 
             if model.config.plugins.health || model.config.plugins.things || model.config.plugins.finance || model.config.plugins.travel || model.config.plugins.vision || model.config.plugins.cards || model.config.plugins.podcast {

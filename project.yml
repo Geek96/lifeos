@@ -28,8 +28,8 @@ targets:
         DEVELOPMENT_TEAM: 9DHJNL5JTU
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: Apple Development
-        MARKETING_VERSION: 0.1.0
-        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.2.0
+        CURRENT_PROJECT_VERSION: 2
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -56,6 +56,7 @@ targets:
       - path: LifeOS/UI/Shared/Fmt.swift
       - path: LifeOS/UI/Shared/CardFace.swift
       - path: LifeOS/UI/Shared/MarkdownBlocks.swift
+      - path: LifeOS/UI/Shared/BoardShared.swift
     dependencies:
       - package: LifeOSCore
         products: [LifeOSCore]
@@ -64,8 +65,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.geek96.lifeos.phone
         DEVELOPMENT_TEAM: 9DHJNL5JTU
         CODE_SIGN_STYLE: Automatic
-        MARKETING_VERSION: 0.1.0
-        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.2.0
+        CURRENT_PROJECT_VERSION: 2
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
         TARGETED_DEVICE_FAMILY: "1"
