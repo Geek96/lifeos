@@ -5,6 +5,7 @@ import LifeOSCore
 // 数据是 Mac 上的总管 agent 写的 `派活/决策/*.md`、`派活/项目/*.md`（解析在 LifeOSCore/Board.swift）。
 // 看板只读（12-17 用户定：批复都在对话里告诉总管，只有总管写看板文件）。旧的派活列表从底部“旧派活与报告”进。
 // 草案栏（12-19）：`派活/草案/*.md`，点开读全文；正文里标准链接 `[标题](派活/草案/….md)` 能点过去（`DraftLinks`，链接走 openURL，找不到显示“没找到这份草案”）。
+// 12-20 起 `[标题](派活/资料/….md)`（可以在子文件夹里）也能点过去，推进资料页。
 
 /// 看板里的导航（不用 String，免得和推进来的旧派活列表的 String 目的地冲突）
 enum BoardRoute: Hashable {
@@ -15,6 +16,8 @@ enum BoardRoute: Hashable {
     case draft(String)
     /// 版本卡，按文件路径
     case version(String)
+    /// `派活/资料/` 下的一份资料，按 vault 里的相对路径（12-20）
+    case reference(String)
     case oldDispatch
 }
 
@@ -127,6 +130,7 @@ struct PhoneBoardView: View {
                 case .project(let id): ProjectDetailView(id: id)
                 case .report(let path): BoardReportView(path: path)
                 case .draft(let name): PhoneDraftView(name: name)
+                case .reference(let path): PhoneReferenceView(path: path)
                 case .version(let id): PhoneVersionView(id: id)
                 case .oldDispatch: PhoneDispatchView(embedded: true).navigationTitle("派活")
                 }
@@ -151,6 +155,10 @@ struct PhoneBoardView: View {
         }
         // 正文里的草案链接（MarkdownBlocks 换成了 `lifeos-draft://`）推进草案页（找不到就显示“没找到这份草案”），其他链接照常交给系统
         .environment(\.openURL, OpenURLAction { url in
+            if let ref = DraftLinks.referencePath(from: url) {
+                path.append(.reference(ref))
+                return .handled
+            }
             guard let name = DraftLinks.name(from: url) else { return .systemAction }
             path.append(.draft(name))
             return .handled
@@ -354,6 +362,26 @@ private struct PhoneDraftView: View {
         } else {
             ContentUnavailableView("没找到这份草案", systemImage: "doc.questionmark",
                                    description: Text("派活/草案/\(name).md 可能改名或删掉了。"))
+        }
+    }
+}
+
+/// `派活/资料/` 下的一份资料（只读，12-20）：点开时从磁盘读，不在就提示一句
+private struct PhoneReferenceView: View {
+    @Environment(PhoneModel.self) private var model
+    let path: String
+
+    var body: some View {
+        if let root = model.vaultRoot, let d = BoardStore(vault: root).loadReference(path) {
+            ScrollView {
+                DraftReaderContent(draft: d)
+                    .padding()
+            }
+            .navigationTitle("资料")
+            .navigationBarTitleDisplayMode(.inline)
+        } else {
+            ContentUnavailableView("没找到这份资料", systemImage: "doc.questionmark",
+                                   description: Text("\(path) 可能改名或删掉了。"))
         }
     }
 }

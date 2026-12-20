@@ -32,6 +32,8 @@ final class PhoneModel {
     var rests: [FocusSession] = []
     /// CourseOS 学期目录下的 `期末总进度.md`（只读，专注选“做什么”用）；没有或没同步就是空
     var finals: [FinalsCourse] = []
+    /// 专注“做什么”的分类（`健康/专注分类.md`，12-20）；没有这个文件 = 空，选择器和以前一样
+    var focusCategories = FocusCategories.empty
     /// 收藏：卡池、积分、抽到的卡（手机只看，抽卡在电脑上）
     var cards = CardsSnapshot.empty
     /// 派活（`派活/` 的活 + `派活/报告/` 的同名报告），新的在前。手机只写活文件，不写报告
@@ -141,6 +143,7 @@ final class PhoneModel {
         boardDrafts = BoardStore(vault: root).loadDrafts()
         boardVersions = BoardStore(vault: root).loadVersions()
         finals = config.courseos.resolvedSemesterURL(vault: root).map { FinalsProgress.load(semester: $0) } ?? []
+        focusCategories = FocusCategories.load(vault: root)
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {
             do {
                 snapshot = try CourseOSBridge.load(semester: semesterURL, calendar: calendar)

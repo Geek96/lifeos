@@ -70,15 +70,16 @@ struct VisionCard: View {
     let vision: Vision
 
     var body: some View {
-        let projects = model.vision.projects(of: vision)
+        // 相关项目：旧的 `远景/项目/` + 看板卡里 `vision` 指向这个愿景的（12-20 起项目都在看板）
+        let projectCount = model.vision.projects(of: vision).count + BoardProject.projects(model.boardProjects, of: vision.title).count
         Button { model.openVision(vision) } label: {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 HStack(spacing: 6) {
                     Text(vision.title).font(.title3.weight(.semibold))
                     VisionPill(text: vision.status)
                     Spacer()
-                    if !projects.isEmpty {
-                        Text("\(projects.count) 个项目").font(.callout).foregroundStyle(.secondary)
+                    if projectCount > 0 {
+                        Text("\(projectCount) 个项目").font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 if !vision.summary.isEmpty { Text(vision.summary).foregroundStyle(.secondary).lineLimit(2) }
@@ -259,10 +260,27 @@ struct VisionDetailView: View {
             TripTextSection(title: "路线规划", icon: "map", text: vision.section("路线规划"))
 
             let projects = model.vision.projects(of: vision)
+            // 看板卡（`派活/项目/`）里 `vision` 指向这个愿景的；点开跳到看板那张卡
+            let boardProjects = BoardProject.projects(model.boardProjects, of: vision.title)
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 SectionTitle(text: "相关项目", systemImage: "hammer")
-                if projects.isEmpty {
+                if projects.isEmpty && boardProjects.isEmpty {
                     Text("还没有挂在这个愿景下的项目。").foregroundStyle(.secondary)
+                }
+                ForEach(boardProjects) { p in
+                    Button { model.showBoardProject(p.id) } label: {
+                        HStack(spacing: 0) {
+                            MacProjectRow(project: p)
+                            Spacer(minLength: Theme.Space.s)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .padding(Theme.Space.m)
+                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.Radius.card))
+                        .opacity(p.status == .done ? 0.7 : 1)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("在看板里打开")
                 }
                 ForEach(projects) { ProjectCard(project: $0, showVision: false) }
             }
