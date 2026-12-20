@@ -53,6 +53,10 @@ DEFAULTS = {
     # 只在这些机器上跑（scutil --get LocalHostName）；空列表 = 不限制
     "allowed_hosts": ["zhiyuandeMac-mini"],
     "daily_cap_minutes": 180,
+    # 每天后台用量上限，单位“加权 token”（按列表价的相对比例折成输入 token：
+    # 输入 1、写缓存 1.25、读缓存 0.1、输出 5）。12-19 用户定：后台每天最多用到
+    # 5 小时额度的 70%，留 30% 给自己；当天实测 7% ≈ 474 万加权 token，70% 约 4700 万，取 4500 万。
+    "daily_cap_weighted_tokens": 45_000_000,
     # 预算档位 → 硬超时（分钟）；提示词里告诉 agent 的“约多久”
     "timeouts": {"小": 20, "中": 60, "大": 150},
     "budget_hint": {"小": "约 15 分钟", "中": "约 45 分钟", "大": "约 2 小时"},
@@ -845,6 +849,20 @@ class State:
         except Exception:  # noqa: BLE001
             self.data = {}
         self.data.setdefault("minutes_by_day", {})
+        self.data.setdefault("weighted_by_day", {})
+
+    def weighted_today(self) -> int:
+        return int(self.data["weighted_by_day"].get(now().strftime("%Y-%m-%d"), 0))
+
+    def add_weighted(self, w: int) -> None:
+        if w <= 0:
+            return
+        k = now().strftime("%Y-%m-%d")
+        d = self.data["weighted_by_day"]
+        d[k] = int(d.get(k, 0)) + int(w)
+        for old in sorted(d)[:-60]:
+            d.pop(old, None)
+        self.save()
 
     def minutes_today(self) -> float:
         return float(self.data["minutes_by_day"].get(now().strftime("%Y-%m-%d"), 0))
@@ -1393,6 +1411,7 @@ class Runner:
             data = {}
         extra = {"minutes": minutes()}
         extra.update(usage_fields(data))
+        self.state.add_weighted(int(extra.get("weighted_tokens", 0) or 0))
 
         unsafe = None
         try:
@@ -1497,6 +1516,11 @@ class Runner:
                 for t, r, _, rnd in items:
                     self.mark_queued(t, r, rnd, "今天后台已经跑满 %d 分钟，明天再开" % int(cap))
                 return
+            wcap = int(self.cfg.get("daily_cap_weighted_tokens") or 0)
+            if wcap and self.state.weighted_today() >= wcap:
+                for t, r, _, rnd in items:
+                    self.mark_queued(t, r, rnd, "今天后台用量已到上限（约 5 小时额度的 70%），明天再开")
+                return
             t, r, why, rnd = items[0]
             self.log("接活：%s（%s，第 %d 轮）" % (t.name, why, rnd))
             for ot, orr, _, ornd in items[1:]:
@@ -1522,10 +1546,13 @@ def usage_fields(data: dict) -> Dict[str, object]:
 
     tokens_in = input_tokens + cache_creation_input_tokens + cache_read_input_tokens
     tokens_out = output_tokens；cost_usd = total_cost_usd。拿不到就不写。
+    weighted_tokens = 输入 + 1.25×写缓存 + 0.1×读缓存 + 5×输出（记每日上限用）。
     """
     out: Dict[str, object] = {}
     u = data.get("usage") if isinstance(data, dict) else None
     if isinstance(u, dict):
+        w = (int(u.get("input_tokens") or 0) + 1.25 * int(u.get("cache_creation_input_tokens") or 0)
+             + 0.1 * int(u.get("cache_read_input_tokens") or 0) + 5 * int(u.get("output_tokens") or 0))
         tin = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
         tout = int(u.get("output_tokens") or 0)
         mu = data.get("modelUsage")  # 子 agent 的用量在这里按模型汇总，取两者较大的
@@ -1533,7 +1560,12 @@ def usage_fields(data: dict) -> Dict[str, object]:
             min_ = sum(int(v.get("inputTokens", 0) or 0) + int(v.get("cacheReadInputTokens", 0) or 0)
                        + int(v.get("cacheCreationInputTokens", 0) or 0) for v in mu.values() if isinstance(v, dict))
             mout = sum(int(v.get("outputTokens", 0) or 0) for v in mu.values() if isinstance(v, dict))
-            tin, tout = max(tin, min_), max(tout, mout)
+            mw = sum(int(v.get("inputTokens", 0) or 0) + 1.25 * int(v.get("cacheCreationInputTokens", 0) or 0)
+                     + 0.1 * int(v.get("cacheReadInputTokens", 0) or 0) + 5 * int(v.get("outputTokens", 0) or 0)
+                     for v in mu.values() if isinstance(v, dict))
+            tin, tout, w = max(tin, min_), max(tout, mout), max(w, mw)
+        if w > 0:
+            out["weighted_tokens"] = int(w)
         if tin or tout:
             out["tokens_in"] = tin
             out["tokens_out"] = tout
@@ -1580,6 +1612,7 @@ def check(cfg: dict) -> int:
         ok = False
     st = State(Path(cfg["state_dir"]) / "state.json")
     print("今天后台已用：%.1f / %d 分钟" % (st.minutes_today(), cfg["daily_cap_minutes"]))
+    print("今天后台用量：%.0f / %.0f 万加权 token" % (st.weighted_today() / 1e4, (cfg.get("daily_cap_weighted_tokens") or 0) / 1e4))
     print("推送：%s" % ("开（%s）" % cfg["push"]["backend"] if cfg["push"]["enabled"] else "关"))
     return 0 if ok else 1
 

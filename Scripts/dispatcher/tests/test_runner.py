@@ -78,7 +78,7 @@ class ParseTests(unittest.TestCase):
     def test_usage_fields(self):
         d = {"usage": {"input_tokens": 10, "cache_creation_input_tokens": 5, "cache_read_input_tokens": 100,
                        "output_tokens": 7}, "total_cost_usd": 0.0123}
-        self.assertEqual(runner.usage_fields(d), {"tokens_in": 115, "tokens_out": 7, "cost_usd": 0.0123})
+        self.assertEqual(runner.usage_fields(d), {"tokens_in": 115, "tokens_out": 7, "cost_usd": 0.0123, "weighted_tokens": 61})
         self.assertEqual(runner.usage_fields({"usage": {}, "total_cost_usd": 0}), {})
 
     def test_truncate_utf8(self):
@@ -262,6 +262,24 @@ class E2ETests(unittest.TestCase):
         write_task(self.tasks, "cap")
         self.run_cycle()
         self.assertEqual(self.report("cap").status, "排队")
+
+    def test_daily_weighted_cap(self):
+        st = runner.State(Path(self.cfg["state_dir"]) / "state.json")
+        st.add_weighted(self.cfg["daily_cap_weighted_tokens"])
+        write_task(self.tasks, "wcap")
+        self.run_cycle()
+        self.assertEqual(self.report("wcap").status, "排队")
+        self.assertIn("70%", self.report("wcap").body)
+
+    def test_weighted_tokens(self):
+        f = runner.usage_fields({"usage": {"input_tokens": 100, "cache_creation_input_tokens": 400,
+                                           "cache_read_input_tokens": 1000, "output_tokens": 20}})
+        self.assertEqual(f["weighted_tokens"], 100 + 500 + 100 + 100)
+        # 子 agent 汇总更大时取 modelUsage
+        f = runner.usage_fields({"usage": {"input_tokens": 1, "output_tokens": 1},
+                                 "modelUsage": {"m": {"inputTokens": 10, "outputTokens": 10,
+                                                      "cacheReadInputTokens": 100, "cacheCreationInputTokens": 0}}})
+        self.assertEqual(f["weighted_tokens"], 10 + 50 + 10)
 
     def test_unknown_project(self):
         write_task(self.tasks, "u", project="nope")
