@@ -107,9 +107,9 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
 
 - **手机只写五样**（专注、训练、睡眠是 2026-11-05 用户同意的，第五样是 2026-12-05 同意的）：勾购物清单、专注、训练、睡眠、专注结束时勾上联动的远景步骤；其他内容由电脑决定。
   另外是派活（2026-12-07 第一期，见下）和看板的决策回复（2026-12-17，见下）。
-- **执行 Tab / 派活**（2026-12-07 第一期，用户定直接做；这是“App 里没有 agent 按钮”的例外，只限这一处，见 vault `远景/项目/甘特图提案/合并稿.md` 第五节）：底栏“专注”改名“执行”（`PhoneExecuteView`），导航栏中间分段 专注 / 派活
+- **执行 Tab / 派活**（2026-12-07 第一期，用户定直接做；这是“App 里没有 agent 按钮”的例外，只限这一处，见 vault `派活/资料/甘特图提案/合并稿.md` 第五节）：底栏“专注”改名“执行”（`PhoneExecuteView`），导航栏中间分段 专注 / 派活
   （`ExecuteSegmentPicker`，存在 UserDefaults `executeSegment`；专注段就是原来的 `PhoneFocusView`，功能不变）。
-  格式以 vault 的 `远景/项目/甘特图提案/第一期规格.md` 为准（Mac mini 上的 runner 也照它读写，**改格式两边一起改**），RULES 第 17 版“插件 · 派活”有摘要。
+  格式以 vault 的 `派活/资料/甘特图提案/第一期规格.md` 为准（Mac mini 上的 runner 也照它读写，**改格式两边一起改**），RULES 第 17 版“插件 · 派活”有摘要。
   `LifeOSCore/Dispatch.swift`：`DispatchStore.load` 读 `派活/*.md`（`type: agent-task`）+ `派活/报告/` 同名报告，跳过 `.sync-conflict-` 副本；
   `DispatchTask.status` 按规格算（`state: 取消` → 已取消 > `已收` > 报告 `status` > 待接），`DispatchStatus.group` 分组（卡住了 / 失败归“有报告”）；
   报告“需要你批”取正文里最后一个以“需要你批”开头的标题下的列表项。写入只碰活文件（`isTaskFile`，报告一律拒绝），都经 `SafeFileWrite.update`：
@@ -136,6 +136,9 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
     成对 ``` 代码块和行内代码里的不算（`MarkdownScan`，和 MarkdownBlocks 共用）。正文原样存、原样交给 `MarkdownBlocks`；MarkdownBlocks 入口用 `rewriteTargets` 只把草案链接的**目标**换成 `lifeos-draft://open?name=…`
     （中文、空格、括号的相对路径交给 AttributedString 点不了），链接文字和其他内容不动。看板在 NavigationStack（手机）/ BoardView（电脑）上挂 `openURL` 拦下，推进草案页；
     草案不存在时显示“没找到这份草案”；其他链接交给系统。项目卡详情另列“提到的草案”（`referenced`，只列存在的）。测试 `BoardDraftTests.swift`。
+  - **资料**（2026-12-20）：`派活/资料/`（会议记录、调研笔记、`甘特图提案/` 等参考资料，可以有子文件夹），总管写，不单独成栏。标准链接 `[标题](派活/资料/子文件夹/x.md)` 也在 App 里打开：
+    `DraftLinks.referencePath(fromTarget:)` / `url(forReference:)`（`lifeos-draft://open?path=…`）/ `referencePath(from:)`，`isSafeReferencePath` 要求每段不空、不以 `.` 开头（没有 `..`、隐藏文件夹）；
+    `BoardStore.loadReference` 解开软链接后还得在 `派活/资料/` 里、是普通 .md 才读。电脑 `BoardOpen.reference`、手机 `BoardRoute.reference`，不在显示“没找到这份资料”。测试 `BoardReferenceLinkTests`。
   - **版本**（2026-12-19）：`派活/版本/{App名}.md`（`type: app-version`），每个自家 App 一张卡，总管写。`LifeOSCore/BoardVersions.swift`：`BoardStore.loadVersions`（按 `order` 再按标题，跳过冲突副本），
     `AppVersionCard`：frontmatter `title`（没有用文件名）、`version`、`updated`、可选 `repo` / `platforms` / `installed_mac` / `installed_phone` / `summary` / `order`；
     正文 `## 版本记录` 下每版 `### v0.6.3 · 2026-12-19`（`AppVersionEntry.parseHeading`，也认 ` - 日期`、`（日期）`、只写版本号），下面的顶层 `- ` 是这版的更新。
@@ -146,6 +149,8 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   - **电脑版看板**（2026-12-19）：左栏“随手 → 看板”（`AppModel.Page.board`，`LifeOS/UI/BoardViews.swift`），要你决定（已定的折叠）、项目（完成的折叠；详情 summary / next / 提到的草案 / 进展记录）、草案、版本；
     详情页顶上返回回到来路（`AppModel.boardOpen` / `boardHistory`）。没选中事项时收起右栏（`Page.hidesEmptyInspector`）。数据在 `AppModel.reload` 里读，vault 有变化自动刷新。
     调试：`-debugPage board`、`-debugBoardOpen draft:<文件名>|project:<标题>|decision:<标题>|version:<App 名>`、`-debugBoardSnapshot <目录>`（离屏画总览和各详情页 PNG 后退出，目录在 vault 里面就拒绝；ImageRenderer 画不出按钮，返回按钮那里是黄色占位）。
+  - **看板 ↔ 愿景**（2026-12-20）：项目只住 `派活/项目/`，卡片可选 frontmatter `vision: "[[读 PhD]]"`（`BoardProject.vision`，规整同 `VisionProject.link`）；`远景/项目/` 已空（代码还认）。
+    电脑版看板“项目”按愿景分组（`BoardProject.groupedByVision`：远景页愿景顺序 → 写了但没有那个愿景文件的 → “未归类”最后）；远景页愿景详情“相关项目”和卡片上的“N 个项目”也算这些看板卡，点了跳到看板那张卡（`AppModel.showBoardProject`）。手机看板不看 `vision`。
   专注、训练、睡眠的读写在 `LifeOSCore/PhoneRecords.swift`，都经 `SafeFileWrite.update`（NSFileCoordinator 里从磁盘重读 → 改 → 写到 App 临时目录再 rename）：
   - 专注：`FocusStore.append` 往 `健康/专注/当天.md` 追加一行（只有手机写这个文件夹）。界面 `PhoneFocusView.swift`（底栏“专注”），
     状态 `FocusModel.swift`：时长 = 预设 25/45/60/90 分钟 + 拨盘（`MinuteDial`，5–180 分钟、每格 5 分钟，一圈 180；沿圆环拖或点 − / +）或正计时；
@@ -168,6 +173,11 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
     休息记在同一个 `健康/专注/当天.md` 表里：“做什么”格以 `〔休息〕` 开头（`FocusStore.restMarker`，`FocusSession.kind == .rest`；不到 1 分钟不记；专注的做什么以标记开头时写成 `[`），RULES 第 16 版。
     `FocusStore.load` **只返回专注**（电脑版、积分、“最近用过”都用它，不会算进休息），`loadRests` / `loadAll` 拿休息；`FocusSummary.minutes` / `byLabel` 也跳过休息，`restMinutes` 算休息。
     休息结束后先放进 `FocusModel.unsavedRests`（存档里），经 `attach`（启动时接上 `PhoneModel.saveRest`）写文件，写不上回到前台再试。专注页“今天”列出休息行、表头写“休息 N 分钟”；电脑版暂不显示休息（第三期做统计）。
+  - **专注分类**（2026-12-20）：`健康/专注分类.md`（`type: focus-categories`，总管和用户维护，App 只读；`LifeOSCore/FocusCategories.swift`，测试 `FocusCategoryTests`）：
+    `## 分类` 嵌套列表最多三层，`## 旧名字对照` 表 `| 旧写法包含 | 归到 |`（包含匹配、第一条命中）。手机选择器“最近用过”“今天的事项”下面多一节“分类”，一层层点（`FocusCategoryList`），
+    第三层自动多“没细分”（停在第二层），没孩子的项直接选；写进“做什么”的是 `科研 › agentic judge › 读论文`（每段按 `FocusLink.sanitize` 洗过，`FocusCategories.label`）；搜索时列出整条路径。文件没有 = 这一节不出现。
+    电脑版专注周 / 月“按分类分”（`FocusBreakdown.build`，`FocusCategoryBreakdown`）：有 ` › ` 按它切，否则旧名字对照，否则“未分类”；休息不算；可展开到二、三层，右边和上周 / 上个月比。
+    **锻炼**来自 `健康/训练记录/` 的 `duration`（`HealthStore.minutes`：`20:29` 分:秒、`1:05:00`），第二层按 kind（跑步 / 力量 / 其他），标“来自训练记录”，**不算进专注时长**（今天卡片、收藏积分不变）。调试 `-debugFocusExpand 1` 截图时全部展开。
   - 训练：今天页“今天练什么”（`PhoneWorkoutView.swift` 的 `PhoneTrainingSection`，按 `训练计划.md` 今天那行 + `动作/` 的目标和 `Exercise.suggestedWeight`）→ 全屏训练页；
     `WorkoutModel.swift`：做完一组 → 组间休息（`Exercise.defaultRest`，±15 秒记在 UserDefaults `workoutRestSeconds`，没做满 +30 秒），
     剩 10 秒和到点用语音说下一组；练完 `HealthStore.writeSession` 新建 `训练记录/YYYY-MM-DD 标题.md`（`source: phone`，不覆盖，重名加 ` 2`）。
