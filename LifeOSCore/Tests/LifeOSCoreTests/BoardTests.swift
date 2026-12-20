@@ -159,3 +159,33 @@ report: 派活/报告/xxx.md
         }
     }
 }
+
+// 2026-12-20：看板卡可选的 `vision` 字段（挂哪个愿景）
+@Suite struct BoardVisionTests {
+    private func card(_ title: String, vision: String?) -> BoardProject {
+        var t = "---\ntype: project-board\ntitle: \(title)\nstatus: 进行中\n"
+        if let vision { t += "vision: \(vision)\n" }
+        t += "---\n"
+        return BoardProject.parse(text: t, fileURL: URL(fileURLWithPath: "/v/派活/项目/\(title).md"))!
+    }
+
+    @Test func parsesVisionField() {
+        #expect(card("A", vision: "\"[[读 PhD]]\"").vision == "读 PhD")
+        #expect(card("B", vision: "[[读 PhD|PhD]]").vision == "读 PhD")
+        #expect(card("C", vision: "读 PhD").vision == "读 PhD")
+        #expect(card("D", vision: "'[[软件核心软件逆向工程化]]'").vision == "软件核心软件逆向工程化")
+        #expect(card("E", vision: nil).vision == "")
+        #expect(card("F", vision: "\"\"").vision == "")
+    }
+
+    @Test func groupsByVisionOrderThenUnknownThenUnfiled() {
+        let list = [card("a", vision: nil), card("b", vision: "[[乙]]"), card("c", vision: "[[不存在]]"),
+                    card("d", vision: "[[甲]]"), card("e", vision: "[[乙]]")]
+        let groups = BoardProject.groupedByVision(list, visionOrder: ["甲", "乙", "丙"])
+        #expect(groups.map(\.vision) == ["甲", "乙", "不存在", nil])
+        #expect(groups.map { $0.projects.map(\.title) } == [["d"], ["b", "e"], ["c"], ["a"]])
+        #expect(BoardProject.groupedByVision([], visionOrder: ["甲"]).isEmpty)
+        #expect(BoardProject.projects(list, of: "乙").map(\.title) == ["b", "e"])
+        #expect(BoardProject.projects(list, of: "").isEmpty)
+    }
+}

@@ -35,6 +35,9 @@ public struct BoardProject: Identifiable, Equatable, Sendable {
     public var updated: String
     public var order: Int?
     public var body: String
+    /// 挂在哪个愿景下（frontmatter 可选的 `vision: "[[读 PhD]]"`，2026-12-20 起），去掉 `[[ ]]` 和引号后的愿景标题；没写是空。
+    /// 只有电脑版用（看板按愿景分组、远景页列相关项目），手机看板不看它。
+    public var vision: String = ""
 
     public static func parse(text: String, fileURL: URL) -> BoardProject? {
         let doc = Frontmatter.parse(text)
@@ -49,8 +52,31 @@ public struct BoardProject: Identifiable, Equatable, Sendable {
             owner: f["owner"] ?? "",
             updated: f["updated"] ?? "",
             order: f["order"].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) },
-            body: doc.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            body: doc.body.trimmingCharacters(in: .whitespacesAndNewlines),
+            vision: VisionProject.link(f["vision"] ?? "").trimmingCharacters(in: .whitespaces)
         )
+    }
+
+    /// 电脑版看板按愿景分组：先按 `visionOrder`（远景页愿景的顺序）列有项目的愿景，
+    /// 再列写了但愿景文件里没有的名字（按名字排），最后是没写的（`vision` 为 nil，界面上叫“未归类”）。组里保持传进来的顺序。
+    public static func groupedByVision(_ list: [BoardProject], visionOrder: [String]) -> [(vision: String?, projects: [BoardProject])] {
+        var groups: [(vision: String?, projects: [BoardProject])] = []
+        let named = Dictionary(grouping: list.filter { !$0.vision.isEmpty }, by: \.vision)
+        var used = Set<String>()
+        for v in visionOrder where used.insert(v).inserted {
+            if let ps = named[v] { groups.append((v, ps)) }
+        }
+        for v in named.keys.filter({ !used.contains($0) }).sorted() {
+            groups.append((v, named[v] ?? []))
+        }
+        let unfiled = list.filter { $0.vision.isEmpty }
+        if !unfiled.isEmpty { groups.append((nil, unfiled)) }
+        return groups
+    }
+
+    /// 挂在某个愿景下的项目（远景页“相关项目”用）
+    public static func projects(_ list: [BoardProject], of visionTitle: String) -> [BoardProject] {
+        list.filter { !$0.vision.isEmpty && $0.vision == visionTitle }
     }
 
     /// 状态顺序 → order（没写的排后面）→ 标题

@@ -35,6 +35,13 @@ enum BoardOpen: Hashable {
 }
 
 extension AppModel {
+    /// 从别的页（比如远景页的“相关项目”）跳到看板的某张卡；返回回到看板总览
+    func showBoardProject(_ id: String) {
+        page = .board
+        boardHistory = []
+        boardOpen = .project(id)
+    }
+
     func openBoard(_ target: BoardOpen) {
         if let current = boardOpen { boardHistory.append(current) }
         boardOpen = target
@@ -140,10 +147,21 @@ private struct BoardOverview: View {
                 if model.boardProjects.isEmpty {
                     Text("还没有项目").foregroundStyle(.secondary)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: Theme.Space.m, alignment: .top)],
-                          alignment: .leading, spacing: Theme.Space.m) {
-                    ForEach(open) { p in
-                        BoardCardButton { model.openBoard(.project(p.id)) } label: { MacProjectRow(project: p) }
+                // 按愿景分组（12-20）：组的顺序跟远景页的愿景一样，写了但没有这个愿景文件的排后面，没写的“未归类”最后
+                let groups = BoardProject.groupedByVision(open, visionOrder: model.vision.visions.map(\.title))
+                ForEach(groups, id: \.vision) { g in
+                    VStack(alignment: .leading, spacing: Theme.Space.s) {
+                        if groups.count > 1 || g.vision != nil {
+                            Label(g.vision ?? "未归类", systemImage: g.vision == nil ? "tray" : "mountain.2")
+                                .font(.headline).foregroundStyle(.secondary)
+                                .padding(.top, Theme.Space.xs)
+                        }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: Theme.Space.m, alignment: .top)],
+                                  alignment: .leading, spacing: Theme.Space.m) {
+                            ForEach(g.projects) { p in
+                                BoardCardButton { model.openBoard(.project(p.id)) } label: { MacProjectRow(project: p) }
+                            }
+                        }
                     }
                 }
                 if !done.isEmpty {
@@ -248,7 +266,7 @@ private struct MacDecisionRow: View {
     }
 }
 
-private struct MacProjectRow: View {
+struct MacProjectRow: View {
     let project: BoardProject
 
     var body: some View {
@@ -269,7 +287,7 @@ private struct MacProjectRow: View {
     }
 }
 
-private struct MacProjectMeta: View {
+struct MacProjectMeta: View {
     let project: BoardProject
 
     var body: some View {
@@ -325,6 +343,9 @@ private struct BoardProjectDetail: View {
                     Text("下一步：\(p.next)").font(.body).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 MacProjectMeta(project: p)
+                if !p.vision.isEmpty {
+                    Label("愿景：\(p.vision)", systemImage: "mountain.2").font(.callout).foregroundStyle(.secondary)
+                }
             }
             let refs = DraftLinks.referenced(in: [p.summary, p.next, p.body].joined(separator: "\n"), drafts: model.boardDrafts)
             if !refs.isEmpty {
