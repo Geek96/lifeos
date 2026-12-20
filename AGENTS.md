@@ -18,6 +18,15 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   出行插件勾“要带”清单；物品插件快速记一件东西（新建只有名称和位置的卡）、往 `物品/想买.md` 加一行；远景插件勾项目步骤；分享的长图和 .ics 存到用户的“下载”）。
   事项正文（准备信息）由 agent 写。**永远不写 CourseOS 学期目录里的任何文件。**
 - vault 格式与 agent 规则：vault 里的 `.lifeos/RULES.md`；agent skill：[Geek96/life-manager](https://github.com/Geek96/life-manager)。
+- **定时提醒 `remind`**（v0.3.1）：事项 frontmatter 可选 `remind: 1d, 15m`（也认 `[1d, 15m]`；m / h / d / w，`0` 准点，`none` 明确不提醒），
+  解析在 `LifeOSCore/Reminders.swift` 的 `RemindSpec` → `LifeItem.reminders`（nil = 没写，空 = 不提醒）。`ReminderPlanner.triggers` 算 `now` 之后 60 天内所有要响的提醒：
+  相对每一次的开始（deadline 是截止时间；只有日期的按 09:00），套用 `exceptions`，跳过 `done`、已过去的，按时间排好截到 60 个（iOS 待发上限 64，留位给专注的后备通知）；
+  没写 `remind` 的带时刻约定按手机设置“没写提醒的约定”（`ReminderPlanner.defaultEventChoices`，UserDefaults `remindDefaultEventMinutes`，默认 0 = 关）。测试 `ReminderTests.swift`。
+  手机 `LifeOSPhone/ReminderScheduler.swift`：`PhoneModel.reload`（启动、回到前台、下拉 / 重新读取）和改设置后整个重排，只清 identifier 以 `lifeos.remind.` 开头的旧通知；
+  第一次真有提醒要排时才请求通知权限；前台也弹横幅（`UNUserNotificationCenterDelegate` 只对提醒）。电脑不发通知，检查器只显示“提醒：提前 …”。
+- **专注分类 `focus`**（v0.3.1）：事项 frontmatter 可选 `focus: 科研 › agentic judge › 读论文`（`LifeItem.focus`，`focusLabel()` 用 `FocusCategories.normalizedLabel` 规整）。
+  手机专注选择器“今天的事项”由 `FocusItemChoice.build` 生成：有 `focus` 的显示标题、下面小字是分类，选中后“做什么”写分类路径；没有的照旧写标题。电脑检查器显示“专注分类：…”。
+  `FocusCategories.classify` 在旧名字对照之后，多认和第一层同名的单段文字（没孩子的第一层，如“杂事”）。
 - **重复事项的单独一次**：事项 frontmatter 的 `exceptions` 块状列表（`Frontmatter.list` / `setList` 读写，
   其他字段仍是单行 `key: value`；`Frontmatter.update` 删改块状字段时连缩进行一起处理）。每条 `date` = 原本那一次的日期，
   `skip: true` 取消；`start` / `end` 挪时间（可跨天；只写 `start` 按原时长平移，`start` 只写日期沿用原时刻）；`title` / `location` / `note` 只改这次。
@@ -27,7 +36,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   电脑版检查器“这一次”：只改这一次…（`OccurrenceEditorSheet`）/ 取消这一次 / 恢复成原样，经 `VaultStore.setException` 写回；
   拖动已调整过的那一次只改它自己，拖动其他的仍是整个系列。界面用 `Occurrence.adjustedSystemImage` 图标 + 文字标出（不只靠颜色）。
   手机版只显示。注意：改系列的 start（编辑或拖动整个系列）不会跟着改 `exceptions` 的 date，挪了日期后旧例外可能对不上。
-- `templates/vault/` 是新 vault 的模板（RULES.md 第 17 版、入口文件、收件箱、lifeos.json 示例）。
+- `templates/vault/` 是新 vault 的模板（RULES.md 第 18 版：比 vault 第 17 版多了事项的 `remind`、`focus`，模板去掉了个人内容；入口文件、收件箱、lifeos.json 示例）。
 
 ## 插件
 
