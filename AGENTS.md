@@ -18,14 +18,18 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   出行插件勾“要带”清单；物品插件快速记一件东西（新建只有名称和位置的卡）、往 `物品/想买.md` 加一行；远景插件勾项目步骤；分享的长图和 .ics 存到用户的“下载”）。
   事项正文（准备信息）由 agent 写。**永远不写 CourseOS 学期目录里的任何文件。**
 - vault 格式与 agent 规则：vault 里的 `.lifeos/RULES.md`；agent skill：[Geek96/life-manager](https://github.com/Geek96/life-manager)。
-- **定时提醒 `remind`**（v0.3.1）：事项 frontmatter 可选 `remind: 1d, 15m`（也认 `[1d, 15m]`；m / h / d / w，`0` 准点，`none` 明确不提醒），
+- **定时提醒 `remind`**（v0.4.0）：事项 frontmatter 可选 `remind: 1d, 15m`（也认 `[1d, 15m]`；m / h / d / w，`0` 准点，`none` 明确不提醒），
   解析在 `LifeOSCore/Reminders.swift` 的 `RemindSpec` → `LifeItem.reminders`（nil = 没写，空 = 不提醒）。`ReminderPlanner.triggers` 算 `now` 之后 60 天内所有要响的提醒：
   相对每一次的开始（deadline 是截止时间；只有日期的按 09:00），套用 `exceptions`，跳过 `done`、已过去的，按时间排好截到 60 个（iOS 待发上限 64，留位给专注的后备通知）；
+  展开区间从昨天 0 点起（只有日期的事项在区间判断里按 0 点结束，从 now 起算会漏掉今天 09:00 那次）、终点加上事项最大的提前量，按“响的时刻在 60 天内”筛；
+  整天 / 整周的提前量用 `calendar.date(byAdding: .day)` 推（跨夏令时仍是前一天同一时刻）；
   没写 `remind` 的带时刻约定按手机设置“没写提醒的约定”（`ReminderPlanner.defaultEventChoices`，UserDefaults `remindDefaultEventMinutes`，默认 0 = 关）。测试 `ReminderTests.swift`。
   手机 `LifeOSPhone/ReminderScheduler.swift`：`PhoneModel.reload`（启动、回到前台、下拉 / 重新读取）和改设置后整个重排，只清 identifier 以 `lifeos.remind.` 开头的旧通知；
-  第一次真有提醒要排时才请求通知权限；前台也弹横幅（`UNUserNotificationCenterDelegate` 只对提醒）。电脑不发通知，检查器只显示“提醒：提前 …”。
-- **专注分类 `focus`**（v0.3.1）：事项 frontmatter 可选 `focus: 科研 › agentic judge › 读论文`（`LifeItem.focus`，`focusLabel()` 用 `FocusCategories.normalizedLabel` 规整）。
-  手机专注选择器“今天的事项”由 `FocusItemChoice.build` 生成：有 `focus` 的显示标题、下面小字是分类，选中后“做什么”写分类路径；没有的照旧写标题。电脑检查器显示“专注分类：…”。
+  第一次真有提醒要排时才请求通知权限；排完回写 `PhoneModel.reminderStatus`（排了几个 / 权限被关，设置页据此显示）；这次读到零件事项而上次有时跳过重排（防同步中途清空）。
+  前台也弹横幅（`UNUserNotificationCenterDelegate` 只对提醒）。**通知中心的 delegate 只能由 `ReminderScheduler` 设置，别的地方不要再设。** 电脑不发通知，检查器只显示“提醒：提前 …”。
+- **专注分类 `focus`**（v0.4.0）：事项 frontmatter 可选 `focus: 科研 › agentic judge › 读论文`（`LifeItem.focus`，`focusLabel()` 用 `FocusCategories.normalizedLabel` 规整）。
+  `focus` 里用 `>` 分隔也认。手机专注选择器“今天的事项”由 `FocusItemChoice.build` 生成（按（标题，记成的文字）去重）：有 `focus` 的显示标题、下面小字是分类
+  （分类表里没有这条路径时照样记，小字标“分类表里没有”，`FocusCategories.contains(path:)`），选中后“做什么”写分类路径；没有的照旧写标题。电脑检查器显示“专注分类：…”。
   `FocusCategories.classify` 在旧名字对照之后，多认和第一层同名的单段文字（没孩子的第一层，如“杂事”）。
 - **重复事项的单独一次**：事项 frontmatter 的 `exceptions` 块状列表（`Frontmatter.list` / `setList` 读写，
   其他字段仍是单行 `key: value`；`Frontmatter.update` 删改块状字段时连缩进行一起处理）。每条 `date` = 原本那一次的日期，
