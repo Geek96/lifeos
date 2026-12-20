@@ -5,6 +5,8 @@ import LifeOSCore
 
 // 时间管理页的“专注”分页：日（那天每一段、按做什么分）/ 周、月（一共多少、每天多少、月历热力格、按做什么分、每一段）。
 // 专注记录只有手机写（`健康/专注/`），这里只读。只陈述，不打分、不评价。
+// 周 / 月还有“按分类分”（12-20）：按 `健康/专注分类.md` 归类，可以展开到第二、三层，和上一周 / 上个月比；
+// 锻炼来自 `健康/训练记录/` 的用时，单独一项、标明来源，不算进专注时长（今天卡片、收藏积分都不受影响）。
 
 /// 专注 · 日
 struct FocusDayPage: View {
@@ -69,6 +71,12 @@ struct FocusRangePage: View {
                 .init(day: d, value: FocusSummary.minutes(on: d, in: model.focus, calendar: cal) / 60)
             }, color: Theme.teal, axisLabel: { $0 == $0.rounded() ? "\(Int($0)) h" : String(format: "%.1f h", $0) })
 
+            let previous = period.stepped(-1, calendar: cal).interval(calendar: cal)
+            FocusCategoryBreakdown(
+                current: FocusBreakdown.build(focus: model.focus, workouts: model.health.sessions, in: iv, categories: model.focusCategories),
+                previous: FocusBreakdown.build(focus: model.focus, workouts: model.health.sessions, in: previous, categories: model.focusCategories),
+                previousName: period.scale == .month ? "上个月" : "上周")
+
             if sessions.isEmpty {
                 Text("这段时间没有专注记录。专注在手机 LifeOS 的“专注”页开始，结束后点“记下”就会出现在这里。")
                     .foregroundStyle(.secondary)
@@ -83,6 +91,115 @@ struct FocusRangePage: View {
         let m = FocusSummary.minutes(on: d, in: model.focus, calendar: model.calendar)
         guard m > 0 else { return HeatCell() }
         return HeatCell(fraction: min(m / 240, 1), text: String(format: "%.1fh", m / 60))
+    }
+}
+
+/// 按分类分：第一层一行一根横条，点开看第二、三层；每行右边是和上一段时间比差多少
+struct FocusCategoryBreakdown: View {
+    let current: FocusBreakdown
+    let previous: FocusBreakdown
+    /// “上周” / “上个月”
+    let previousName: String
+
+    var body: some View {
+        if !current.items.isEmpty || !previous.items.isEmpty {
+            // 这段时间没有、上一段有的第一层也列出来（显示 0 和差多少）
+            let missing = previous.items.filter { p in !current.items.contains { $0.path == p.path } }
+                .map { FocusCategoryTotal(path: $0.path, minutes: 0, children: [], fromWorkouts: $0.fromWorkouts) }
+            let rows = current.items.filter { !$0.fromWorkouts } + missing.filter { !$0.fromWorkouts }
+                + current.items.filter(\.fromWorkouts) + missing.filter(\.fromWorkouts)
+            let scale = max(rows.map(\.minutes).max() ?? 0, 1)
+            VStack(alignment: .leading, spacing: 6) {
+                SectionTitle(text: "按分类分", systemImage: "square.stack.3d.up")
+                HStack {
+                    Text("点左边的箭头展开下一层。右边是和\(previousName)比。")
+                    Spacer()
+                    Text("专注 \(FocusFormat.duration(current.focusMinutes))"
+                         + (current.workoutMinutes > 0 ? " · 锻炼 \(FocusFormat.duration(current.workoutMinutes))" : ""))
+                        .monospacedDigit()
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                ForEach(rows) { item in
+                    FocusCategoryRow(item: item, depth: 0, scale: scale, previous: previous, previousName: previousName)
+                }
+                Text("分类按 健康/专注分类.md：“做什么”是分层写的按它分，以前随手写的按“旧名字对照”归，都对不上的算“未分类”。"
+                     + "锻炼是 健康/训练记录/ 里写了用时的训练，不算进专注时长。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// 分类的一行（可以展开）
+private struct FocusCategoryRow: View {
+    let item: FocusCategoryTotal
+    let depth: Int
+    let scale: Double
+    let previous: FocusBreakdown
+    let previousName: String
+    #if DEBUG
+    // 调试：`-debugFocusExpand 1` 一开始全部展开（离屏截图看第二、三层用）
+    @State private var expanded = UserDefaults.standard.bool(forKey: "debugFocusExpand")
+    #else
+    @State private var expanded = false
+    #endif
+
+    var body: some View {
+        let color = item.fromWorkouts ? Theme.green : Theme.teal
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: Theme.Space.s) {
+                Group {
+                    if item.children.isEmpty {
+                        Color.clear
+                    } else {
+                        Button { expanded.toggle() } label: {
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .frame(width: 16, height: 16)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel(expanded ? "收起\(item.name)" : "展开\(item.name)")
+                    }
+                }
+                .frame(width: 16)
+                HStack(spacing: 4) {
+                    Text(item.name).font(depth == 0 ? .body.weight(.medium) : .callout).lineLimit(1)
+                    if item.fromWorkouts && depth == 0 {
+                        Text("来自训练记录").font(.caption2)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Theme.green.opacity(0.15), in: Capsule())
+                    }
+                }
+                .padding(.leading, CGFloat(depth) * 16)
+                .frame(width: 190, alignment: .leading)
+                Capsule().fill(color.opacity(depth == 0 ? 0.85 : 0.55))
+                    .frame(width: max(2, 220 * item.minutes / scale), height: depth == 0 ? 12 : 9)
+                    .frame(width: 220, alignment: .leading)
+                Text(FocusFormat.duration(item.minutes)).font(.callout).monospacedDigit()
+                    .frame(width: 96, alignment: .trailing)
+                Text(delta).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .frame(width: 110, alignment: .trailing)
+                    .help("\(previousName) \(FocusFormat.duration(previous.minutes(at: item.path)))")
+                Spacer(minLength: 0)
+            }
+            if expanded {
+                ForEach(item.children) { c in
+                    FocusCategoryRow(item: c, depth: depth + 1, scale: scale, previous: previous, previousName: previousName)
+                }
+            }
+        }
+    }
+
+    /// 和上一段时间比：“+25 分钟”“−1 小时 5 分”“一样”，上一段没有写“\(previousName)没有”
+    private var delta: String {
+        let before = previous.minutes(at: item.path)
+        let d = (item.minutes - before).rounded()
+        if before <= 0 { return item.minutes > 0 ? "\(previousName)没有" : "—" }
+        if d == 0 { return "一样" }
+        return (d > 0 ? "+" : "−") + FocusFormat.duration(abs(d))
     }
 }
 

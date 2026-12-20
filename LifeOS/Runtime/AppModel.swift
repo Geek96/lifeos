@@ -54,6 +54,8 @@ final class AppModel {
     var health = HealthSnapshot.empty
     /// 专注记录（`健康/专注/`，手机写），旧的在前
     var focus: [FocusSession] = []
+    /// 专注分类（`健康/专注分类.md`，12-20）：专注统计“按分类分”用
+    var focusCategories = FocusCategories.empty
     /// 收藏插件：卡池、积分账本、抽卡记录（关着时为空）
     var cards = CardsSnapshot.empty
     /// 这次打开新记上的积分（收藏页顶上提一句）
@@ -150,6 +152,7 @@ final class AppModel {
         journal = store.recentJournal()
         health = config.plugins.health ? HealthStore(vault: root).load(calendar: calendar) : .empty
         focus = FocusStore(vault: root).load(calendar: calendar)
+        focusCategories = FocusCategories.load(vault: root)
         if !config.plugins.health && page?.isHealth == true { page = .today }
         things = config.plugins.things ? ThingStore(vault: root).load(calendar: calendar) : []
         thingWishes = config.plugins.things ? ThingStore(vault: root).loadWishlist(calendar: calendar) : []

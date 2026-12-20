@@ -184,6 +184,13 @@ public struct FocusCategoryTotal: Equatable, Sendable, Identifiable {
     public var children: [FocusCategoryTotal]
     /// 来自训练记录（锻炼），不算专注时长
     public var fromWorkouts: Bool
+
+    public init(path: [String], minutes: Double, children: [FocusCategoryTotal], fromWorkouts: Bool) {
+        self.path = path
+        self.minutes = minutes
+        self.children = children
+        self.fromWorkouts = fromWorkouts
+    }
 }
 
 public struct FocusBreakdown: Equatable, Sendable {
