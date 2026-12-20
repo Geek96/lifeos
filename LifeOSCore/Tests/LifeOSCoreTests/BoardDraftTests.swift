@@ -178,3 +178,69 @@ private func draft(_ name: String, title: String? = nil, status: String? = nil, 
         #expect(DraftLinks.draftName(fromTarget: "派活/草案/计划 (2).md") == "计划 (2)")
     }
 }
+
+// 2026-12-20：`派活/资料/…`（可以在子文件夹里）的标准链接也在 App 里打开
+@Suite struct BoardReferenceLinkTests {
+    @Test func referencePathFromTarget() {
+        #expect(DraftLinks.referencePath(fromTarget: "派活/资料/甘特图提案/第一期规格.md") == "派活/资料/甘特图提案/第一期规格.md")
+        #expect(DraftLinks.referencePath(fromTarget: "<派活/资料/2026-12-16 张老师 meeting 记录.md>") == "派活/资料/2026-12-16 张老师 meeting 记录.md")
+        #expect(DraftLinks.referencePath(fromTarget: "派活/资料/调研（12-05）") == "派活/资料/调研（12-05）.md")
+        #expect(DraftLinks.referencePath(fromTarget: "./派活/资料/a.md#小节 \"标题\"") == "派活/资料/a.md")
+        let encoded = "派活/资料/甘特图提案/第一期规格.md".addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
+        #expect(DraftLinks.referencePath(fromTarget: encoded) == "派活/资料/甘特图提案/第一期规格.md")
+        // 草案不算资料，资料也不算草案
+        #expect(DraftLinks.referencePath(fromTarget: "派活/草案/a.md") == nil)
+        #expect(DraftLinks.draftName(fromTarget: "派活/资料/a.md") == nil)
+    }
+
+    @Test func referencePathSafety() {
+        for bad in ["派活/资料/../项目/d20.md", "派活/资料/sub/../../x.md", "派活/资料/.hidden/x.md", "派活/资料/.x.md",
+                    "派活/资料//x.md", "派活/资料/", "派活/资料/a\\b.md", "/派活/资料/x.md", "派活/资料/%2E%2E/x.md"] {
+            #expect(DraftLinks.referencePath(fromTarget: bad) == nil, "\(bad)")
+        }
+        #expect(!DraftLinks.isSafeReferencePath("派活/资料/x.txt"))
+        #expect(DraftLinks.isSafeReferencePath("派活/资料/a/b/c.md"))
+    }
+
+    @Test func urlRoundTripAndRewrite() throws {
+        let path = "派活/资料/甘特图提案/第一期规格 (v1).md"
+        let url = try #require(DraftLinks.url(forReference: path))
+        #expect(url.scheme == DraftLinks.scheme)
+        #expect(DraftLinks.referencePath(from: url) == path)
+        #expect(DraftLinks.name(from: url) == nil)
+        #expect(DraftLinks.url(forReference: "派活/资料/../x.md") == nil)
+        // 草案链接取不出资料路径
+        #expect(DraftLinks.referencePath(from: DraftLinks.url(for: "x")!) == nil)
+
+        let text = "看 [规格](派活/资料/甘特图提案/第一期规格.md) 和 [草案](派活/草案/A.md)，`[代码](派活/资料/x.md)`，[坏](派活/资料/../x.md)"
+        let out = DraftLinks.rewriteTargets(text)
+        let refURL = DraftLinks.url(forReference: "派活/资料/甘特图提案/第一期规格.md")!.absoluteString
+        #expect(out.contains("[规格](\(refURL))"))
+        #expect(out.contains("[草案](\(DraftLinks.url(for: "A")!.absoluteString))"))
+        #expect(out.contains("`[代码](派活/资料/x.md)`"))
+        #expect(out.contains("[坏](派活/资料/../x.md)"))
+        // 自由文本里的路径不认
+        #expect(DraftLinks.rewriteTargets("派活/资料/x.md") == "派活/资料/x.md")
+    }
+
+    @Test func loadReferenceStaysInsideFolder() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("refs-\(UUID().uuidString)")
+        let dir = root.appendingPathComponent("派活/资料/甘特图提案")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try "---\ntitle: 第一期规格\n---\n# 规格".write(to: dir.appendingPathComponent("第一期规格.md"), atomically: true, encoding: .utf8)
+        try "秘密".write(to: root.appendingPathComponent("外面.md"), atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: root.appendingPathComponent("派活/资料/链接.md"), withDestinationURL: root.appendingPathComponent("外面.md"))
+        try fm.createDirectory(at: root.appendingPathComponent("派活/资料/文件夹.md"), withIntermediateDirectories: true)
+
+        let store = BoardStore(vault: root)
+        let d = try #require(store.loadReference("派活/资料/甘特图提案/第一期规格.md"))
+        #expect(d.title == "第一期规格")
+        #expect(d.body == "# 规格")
+        #expect(store.loadReference("派活/资料/甘特图提案/没有.md") == nil)
+        #expect(store.loadReference("派活/资料/链接.md") == nil)      // 软链接指到外面
+        #expect(store.loadReference("派活/资料/文件夹.md") == nil)    // 不是文件
+        #expect(store.loadReference("派活/资料/../外面.md") == nil)
+    }
+}
