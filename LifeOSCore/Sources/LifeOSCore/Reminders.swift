@@ -1,6 +1,6 @@
 import Foundation
 
-// 事项的定时提醒（v0.3.1，像 Apple 日历那样）：事项 frontmatter 的可选字段 `remind`。
+// 事项的定时提醒（v0.4.0，像 Apple 日历那样）：事项 frontmatter 的可选字段 `remind`。
 // - `remind: 15m` / `1h` / `1d`：相对开始（deadline 相对截止时间）提前多久；`remind: 0` = 准点。
 // - 多个用逗号：`remind: 1d, 15m`，也认 `remind: [1d, 15m]`。
 // - `remind: none`（或 off / no / false / 不提醒）= 明确不提醒，手机设置里的“默认提前”也不套用。
@@ -108,23 +108,35 @@ public enum ReminderPlanner {
         return calendar.date(bySettingHour: dateOnlyHour, minute: 0, second: 0, of: occurrenceStart) ?? occurrenceStart
     }
 
-    /// 算出 `now` 之后要响的所有提醒，按时间排好，截到 `limit` 个。办好了（`done`）的事项不提醒。
+    /// 提前量 → 响的时刻。整天、整周的按日历往前推（跨夏令时仍是“前一天同一时刻”），其他按秒
+    public static func fireDate(anchor: Date, offset: TimeInterval, calendar: Calendar) -> Date {
+        if offset > 0, offset.truncatingRemainder(dividingBy: 86400) == 0,
+           let d = calendar.date(byAdding: .day, value: -Int(offset / 86400), to: anchor) {
+            return d
+        }
+        return anchor.addingTimeInterval(-offset)
+    }
+
+    /// 算出 `now` 之后、`horizonDays` 天之内要响的所有提醒，按时间排好，截到 `limit` 个。办好了（`done`）的事项不提醒。
     public static func triggers(items: [LifeItem], now: Date, defaultEventMinutes: Int?,
                                 horizonDays: Int = horizonDays, limit: Int = maxPending,
                                 calendar: Calendar = .current) -> [ReminderTrigger] {
-        guard let end = calendar.date(byAdding: .day, value: horizonDays, to: now) else { return [] }
-        let range = DateInterval(start: now, end: end)
+        guard let horizon = calendar.date(byAdding: .day, value: horizonDays, to: now),
+              // 起点放宽到昨天 0 点：只有日期的事项在区间判断里按 0 点 / 1 点结束，从 now 起算会把今天 09:00 的那次筛掉
+              let from = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)) else { return [] }
         var out: [ReminderTrigger] = []
         for item in items where !item.done {
             let offsets = offsets(for: item, defaultEventMinutes: defaultEventMinutes)
-            guard !offsets.isEmpty else { continue }
-            for o in Recurrence.occurrences(of: item, in: range, calendar: calendar) {
+            guard let maxOffset = offsets.max() else { continue }
+            // 终点加上这个事项最大的提前量（多一天余量给夏令时、09:00 锚点），响的时刻再按 horizon 筛
+            let end = horizon.addingTimeInterval(maxOffset + 2 * 86400)
+            for o in Recurrence.occurrences(of: item, in: DateInterval(start: from, end: end), calendar: calendar) {
                 let a = anchor(of: o.start, item: item, calendar: calendar)
                 guard a > now else { continue }
                 let body = bodyText(o, item: item, calendar: calendar)
                 for s in offsets {
-                    let fire = a.addingTimeInterval(-s)
-                    guard fire > now else { continue }
+                    let fire = fireDate(anchor: a, offset: s, calendar: calendar)
+                    guard fire > now, fire <= horizon else { continue }
                     out.append(ReminderTrigger(id: idPrefix + o.id + "#" + String(Int(s)), fireDate: fire,
                                                title: o.title, body: body, occurrenceStart: o.start, itemID: item.id))
                 }

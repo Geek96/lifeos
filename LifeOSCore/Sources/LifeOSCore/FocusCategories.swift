@@ -158,9 +158,21 @@ public struct FocusCategories: Equatable, Sendable {
     }
 
     /// 随手写的分类路径（事项的 `focus` 字段等）→ 规整后的“做什么”文字（` › ` 分隔、每段洗过）；空的返回 nil
+    /// 手写时用 `>` 当分隔也认（`科研 > 读论文` = `科研 › 读论文`）
     public static func normalizedLabel(_ text: String) -> String? {
-        let l = label(splitPath(text))
+        let l = label(splitPath(text.replacingOccurrences(of: ">", with: "›")))
         return l.isEmpty ? nil : l
+    }
+
+    /// 这条路径在分类表里有没有（每一层都对得上）
+    public func contains(path: [String]) -> Bool {
+        guard !path.isEmpty else { return false }
+        var list = roots
+        for name in path {
+            guard let n = list.first(where: { $0.name == name }) else { return false }
+            list = n.children
+        }
+        return true
     }
 
     // MARK: - 统计
@@ -297,7 +309,7 @@ public struct FocusBreakdown: Equatable, Sendable {
     }
 }
 
-// MARK: - 专注选择器：今天的事项（v0.3.1）
+// MARK: - 专注选择器：今天的事项（v0.4.0）
 
 /// 专注选择器“今天的事项”里的一项：显示事项标题；写了 `focus` 的事项，选中后“做什么”写分类路径
 public struct FocusItemChoice: Equatable, Sendable, Identifiable {
@@ -308,26 +320,33 @@ public struct FocusItemChoice: Equatable, Sendable, Identifiable {
     public var label: String
     /// 有 `focus` 时显示在标题下面的小字（就是 `label`）；没有为 nil
     public var category: String?
+    /// 写了 `focus`，但分类表里没有这条路径（照样记，界面上小字标出来）；没有分类表时不标
+    public var notInCategories: Bool
 
-    public init(title: String, label: String, category: String? = nil) {
+    public init(title: String, label: String, category: String? = nil, notInCategories: Bool = false) {
         self.title = title
         self.label = label
         self.category = category
+        self.notInCategories = notInCategories
     }
 
-    /// 今天的出现 → 选择器里的项：课（上课时间块）和办好了的不要，按标题去重（先出现的留下）。
+    /// 今天的出现 → 选择器里的项：课（上课时间块）和办好了的不要，按（标题，记成的文字）去重（先出现的留下）。
     /// 生活事项按 `itemID` 找到文件，读它的 `focus`；其他图层（课程截止、物品、出行…）没有 `focus`，照旧用标题。
-    public static func build(_ occurrences: [Occurrence], items: [LifeItem]) -> [FocusItemChoice] {
+    public static func build(_ occurrences: [Occurrence], items: [LifeItem],
+                             categories: FocusCategories = .empty) -> [FocusItemChoice] {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var seen = Set<String>()
         var out: [FocusItemChoice] = []
         for o in occurrences where o.style != .classSession && !o.done {
-            guard seen.insert(o.title).inserted else { continue }
+            let choice: FocusItemChoice
             if let id = o.itemID, let item = byID[id], let cat = FocusCategories.normalizedLabel(item.focus) {
-                out.append(FocusItemChoice(title: o.title, label: cat, category: cat))
+                let known = categories.isEmpty || categories.contains(path: FocusCategories.splitPath(cat))
+                choice = FocusItemChoice(title: o.title, label: cat, category: cat, notInCategories: !known)
             } else {
-                out.append(FocusItemChoice(title: o.title, label: o.title))
+                choice = FocusItemChoice(title: o.title, label: o.title)
             }
+            guard seen.insert(choice.id).inserted else { continue }
+            out.append(choice)
         }
         return out
     }

@@ -158,10 +158,12 @@ struct FocusPickerSheet: View {
 
     // MARK: - 来源
 
-    /// 今天的时间窗、带时间的安排（课除外）。事项写了 `focus` 的，行里显示标题、下面小字是分类，选中后“做什么”写分类路径（v0.3.1）
+    /// 今天的时间窗、带时间的安排（课除外）。事项写了 `focus` 的，行里显示标题、下面小字是分类，选中后“做什么”写分类路径（v0.4.0）
     private var todayChoices: [Choice] {
-        FocusItemChoice.build(model.occurrences(in: model.dayRange(model.clock)), items: model.items).map {
-            Choice(label: $0.label, title: $0.title, caption: $0.category)
+        FocusItemChoice.build(model.occurrences(in: model.dayRange(model.clock)), items: model.items,
+                              categories: model.focusCategories).map { ch in
+            Choice(label: ch.label, title: ch.title,
+                   caption: ch.category.map { ch.notInCategories ? $0 + "（分类表里没有）" : $0 })
         }
     }
 

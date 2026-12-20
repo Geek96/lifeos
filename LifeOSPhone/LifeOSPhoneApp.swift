@@ -142,7 +142,15 @@ struct PhoneSettingsSheet: View {
                             Text(m == 0 ? "关" : "提前 \(m) 分钟").tag(m)
                         }
                     }
-                    LabeledContent("接下来要提醒", value: "\(model.reminderCount) 次")
+                    switch model.reminderStatus {
+                    case .denied:
+                        Text("通知没打开，去系统设置里打开（设置 → 通知 → LifeOS）。")
+                            .foregroundStyle(Theme.orange)
+                    case .scheduled(let n):
+                        LabeledContent("接下来要提醒", value: "\(n) 次")
+                    case .unknown:
+                        EmptyView()
+                    }
                 } header: {
                     Text("提醒")
                 } footer: {

@@ -134,6 +134,33 @@ private func item(_ name: String, _ fields: String) -> LifeItem {
         #expect(t[0].fireDate == d("2026-12-21 17:30"))
     }
 
+    @Test func dateOnlyItemsStillFireTodayAfterMidnight() {
+        // 审查【挡】：过了 0 点 / 1 点，只有日期的今天那一次不能被筛掉
+        let morning = d("2026-12-21 08:00")
+        let dl = item("u", "kind: deadline\ntitle: 交表\nstart: 2026-12-21\nremind: 0")
+        let ev = item("v", "kind: event\ntitle: 生日\nstart: 2026-12-21\nremind: 0")
+        let daily = item("w", "kind: event\ntitle: 每天\nstart: 2026-12-01\nrepeat: daily\nremind: 0")
+        for it in [dl, ev, daily] {
+            let t = ReminderPlanner.triggers(items: [it], now: morning, defaultEventMinutes: nil, calendar: cal)
+            #expect(t.first?.fireDate == d("2026-12-21 09:00"), "\(it.title)")
+        }
+    }
+
+    @Test func horizonCountsFireTimeNotStart() {
+        // 第 62 天的事项提前 1 周 = 第 55 天响，要排上；第 70 天准点的不排
+        let far = item("x", "kind: event\ntitle: 远的\nstart: 2027-02-20 10:00\nremind: 1w")
+        let farther = item("y", "kind: event\ntitle: 更远\nstart: 2027-03-01 10:00\nremind: 0")
+        let t = ReminderPlanner.triggers(items: [far, farther], now: now, defaultEventMinutes: nil, calendar: cal)
+        #expect(t.map(\.fireDate) == [d("2027-02-13 10:00")])
+    }
+
+    @Test func wholeDaysKeepWallClockAcrossDST() {
+        // 2027-03-14 美东开始夏令时：提前 1 天仍是前一天 09:00，不是 08:00
+        let e = item("z", "kind: event\ntitle: 夏令时\nstart: 2027-03-14 09:00\nremind: 1d, 1h")
+        let t = ReminderPlanner.triggers(items: [e], now: d("2027-03-10 12:00"), defaultEventMinutes: nil, calendar: cal)
+        #expect(t.map(\.fireDate) == [d("2027-03-13 09:00"), d("2027-03-14 08:00")])
+    }
+
     @Test func capsAtSixtyNearestFirst() {
         let daily = item("n", "kind: event\ntitle: 吃药\nstart: 2026-12-01 08:00\nrepeat: daily\nremind: 0, 5m")
         let t = ReminderPlanner.triggers(items: [daily], now: now, defaultEventMinutes: nil, calendar: cal)
@@ -171,6 +198,24 @@ private func item(_ name: String, _ fields: String) -> LifeItem {
         #expect(categories.classify(choices[0].label) == ["科研", "agentic judge", "读论文"])
         #expect(categories.classify(choices[2].label) == ["杂事"])
         #expect(categories.classify(choices[1].label) == [FocusCategories.unclassified])
+    }
+
+    @Test func arrowSeparatorUnknownPathAndDedupe() {
+        let gt = item("aa", "kind: event\ntitle: 读\nstart: 2026-12-22 09:30\nfocus: 科研 > agentic judge > 读论文")
+        #expect(gt.focusLabel() == "科研 › agentic judge › 读论文")
+        let unknown = item("ab", "kind: event\ntitle: 新方向\nstart: 2026-12-22 10:00\nfocus: 科研 › 新课题")
+        // 同标题、不同分类的两件都留下；同标题同分类的只留一件
+        let a1 = item("ac", "kind: event\ntitle: 读书\nstart: 2026-12-22 11:00\nfocus: 杂事")
+        let a2 = item("ad", "kind: event\ntitle: 读书\nstart: 2026-12-22 12:00\nfocus: 科研 › 其他科研")
+        let a3 = item("ae", "kind: event\ntitle: 读书\nstart: 2026-12-22 13:00\nfocus: 杂事")
+        let all = [gt, unknown, a1, a2, a3]
+        let range = DateInterval(start: d("2026-12-22 00:00"), end: d("2026-12-23 00:00"))
+        let occ = all.flatMap { Recurrence.occurrences(of: $0, in: range, calendar: cal) }.sorted { $0.start < $1.start }
+        let c = FocusItemChoice.build(occ, items: all, categories: categories)
+        #expect(c.map(\.label) == ["科研 › agentic judge › 读论文", "科研 › 新课题", "杂事", "科研 › 其他科研"])
+        #expect(c.map(\.notInCategories) == [false, true, false, false])
+        // 没有分类表时不标
+        #expect(FocusItemChoice.build(occ, items: all).allSatisfy { !$0.notInCategories })
     }
 
     @Test func focusTextIsNormalized() {
