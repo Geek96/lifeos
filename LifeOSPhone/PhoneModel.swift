@@ -47,6 +47,17 @@ final class PhoneModel {
     var boardVersions: [AppVersionCard] = []
     var lastLoad: Date?
     var clock = Date()
+    /// 事项的定时提醒（v0.4.0）：每次重新读取后重排本地通知
+    @ObservationIgnored private let reminders = ReminderScheduler()
+    /// 上一轮排完的结果（排了几个 / 通知被关了），设置页显示
+    private(set) var reminderStatus = ReminderScheduler.Status.unknown
+    /// 没写 `remind` 的约定默认提前几分钟（0 = 关）；改了马上重排
+    var defaultRemindMinutes = ReminderScheduler.defaultEventMinutes {
+        didSet {
+            ReminderScheduler.defaultEventMinutes = defaultRemindMinutes
+            rescheduleReminders()
+        }
+    }
     /// 一句短提示（勾购物清单没写成时），几秒后自己消失
     var notice: String?
 
@@ -127,6 +138,7 @@ final class PhoneModel {
     func reload() {
         guard let root = vaultRoot else { return }
         config = LifeConfig.load(vault: root)
+        let previousItemCount = items.count
         items = VaultStore(root: root).loadItems(calendar: calendar)
         health = config.plugins.health ? HealthStore(vault: root).load(calendar: calendar) : .empty
         things = config.plugins.things ? ThingStore(vault: root).load(calendar: calendar) : []
@@ -158,6 +170,17 @@ final class PhoneModel {
         }
         lastLoad = Date()
         clock = Date()
+        // 这次一件事项都没读到、上次有：多半是同步到一半（文件夹暂时空了），先不重排，免得把提醒全清掉
+        if !(items.isEmpty && previousItemCount > 0) { rescheduleReminders() }
+    }
+
+    /// 按现在的事项重排提醒通知（只排本 App 的提醒，最近的 60 个）
+    func rescheduleReminders() {
+        guard vaultRoot != nil else { return }
+        if reminders.onUpdate == nil {
+            reminders.onUpdate = { [weak self] in self?.reminderStatus = $0 }
+        }
+        reminders.reschedule(items: items, calendar: calendar)
     }
 
     // MARK: - 唯一的写入：勾购物清单

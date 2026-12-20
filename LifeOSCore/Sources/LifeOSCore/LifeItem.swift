@@ -39,11 +39,16 @@ public struct LifeItem: Identifiable, Hashable, Sendable {
     public var plugin: String
     /// 重复事项里单独某一次的改动（frontmatter 的 `exceptions`）；不重复的事项忽略
     public var exceptions: [RecurrenceException]
+    /// 定时提醒（frontmatter `remind`，见 `RemindSpec`）：提前多少秒，从大到小。nil = 没写；空数组 = 明确不提醒
+    public var reminders: [TimeInterval]?
+    /// 专注时归到哪一类（frontmatter `focus`，如 `科研 › agentic judge › 读论文`）；空 = 没写
+    public var focus: String
 
     public init(fileURL: URL, kind: Kind, title: String, start: Date, end: Date? = nil, startHasTime: Bool = true,
                 allDay: Bool = false, location: String = "", repeatRule: RepeatRule? = nil, repeatUntil: Date? = nil,
                 remindDays: Int = 3, estimateHours: Double? = nil, done: Bool = false, addedBy: String = "user",
-                body: String = "", plugin: String = "", exceptions: [RecurrenceException] = []) {
+                body: String = "", plugin: String = "", exceptions: [RecurrenceException] = [],
+                reminders: [TimeInterval]? = nil, focus: String = "") {
         self.fileURL = fileURL
         self.kind = kind
         self.title = title
@@ -61,6 +66,13 @@ public struct LifeItem: Identifiable, Hashable, Sendable {
         self.body = body
         self.plugin = plugin
         self.exceptions = exceptions
+        self.reminders = reminders
+        self.focus = focus
+    }
+
+    /// 专注选了这个事项时写进“做什么”的文字：写了 `focus` 就是规整过的分类路径，否则是标题（这一次改过标题时传进来）
+    public func focusLabel(title: String? = nil) -> String {
+        FocusCategories.normalizedLabel(focus) ?? (title ?? self.title)
     }
 
     /// event 的时长（秒）；没写结束时默认 1 小时
@@ -102,7 +114,9 @@ public struct LifeItem: Identifiable, Hashable, Sendable {
             plugin: f["plugin"]?.lowercased() ?? "",
             exceptions: Frontmatter.list(text, key: "exceptions").compactMap {
                 RecurrenceException.parse($0, seriesStart: start, seriesHasTime: DateText.hasTime(startText), calendar: calendar)
-            }
+            },
+            reminders: RemindSpec.parse(f["remind"]),
+            focus: f["focus"]?.trimmingCharacters(in: .whitespaces) ?? ""
         )
     }
 }
