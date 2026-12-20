@@ -71,11 +71,13 @@ struct FocusRangePage: View {
                 .init(day: d, value: FocusSummary.minutes(on: d, in: model.focus, calendar: cal) / 60)
             }, color: Theme.teal, axisLabel: { $0 == $0.rounded() ? "\(Int($0)) h" : String(format: "%.1f h", $0) })
 
-            let previous = period.stepped(-1, calendar: cal).interval(calendar: cal)
+            // 这周 / 这个月还没过完时，和上一段的同期（同样多的天）比
+            let cmp = FocusBreakdown.comparison(period: period, now: model.clock, calendar: cal)
             FocusCategoryBreakdown(
-                current: FocusBreakdown.build(focus: model.focus, workouts: model.health.sessions, in: iv, categories: model.focusCategories),
-                previous: FocusBreakdown.build(focus: model.focus, workouts: model.health.sessions, in: previous, categories: model.focusCategories),
-                previousName: period.scale == .month ? "上个月" : "上周")
+                current: FocusBreakdown.build(focus: model.focus, workouts: model.health.sessions, in: cmp.current, categories: model.focusCategories),
+                previous: FocusBreakdown.build(focus: model.focus, workouts: model.health.sessions, in: cmp.previous, categories: model.focusCategories),
+                previousName: period.scale == .month ? "上个月" : "上周",
+                partialDays: cmp.partialDays)
 
             if sessions.isEmpty {
                 Text("这段时间没有专注记录。专注在手机 LifeOS 的“专注”页开始，结束后点“记下”就会出现在这里。")
@@ -100,11 +102,13 @@ struct FocusCategoryBreakdown: View {
     let previous: FocusBreakdown
     /// “上周” / “上个月”
     let previousName: String
+    /// 还没过完时只比前几天（nil = 完整比较）
+    var partialDays: Int? = nil
 
     var body: some View {
         if !current.items.isEmpty || !previous.items.isEmpty {
             // 这段时间没有、上一段有的第一层也列出来（显示 0 和差多少）
-            let missing = previous.items.filter { p in !current.items.contains { $0.path == p.path } }
+            let missing = previous.items.filter { p in !current.items.contains { $0.path == p.path && $0.fromWorkouts == p.fromWorkouts } }
                 .map { FocusCategoryTotal(path: $0.path, minutes: 0, children: [], fromWorkouts: $0.fromWorkouts) }
             let rows = current.items.filter { !$0.fromWorkouts } + missing.filter { !$0.fromWorkouts }
                 + current.items.filter(\.fromWorkouts) + missing.filter(\.fromWorkouts)
@@ -112,7 +116,7 @@ struct FocusCategoryBreakdown: View {
             VStack(alignment: .leading, spacing: 6) {
                 SectionTitle(text: "按分类分", systemImage: "square.stack.3d.up")
                 HStack {
-                    Text("点左边的箭头展开下一层。右边是和\(previousName)比。")
+                    Text("点左边的箭头展开下一层。右边是和\(previousName)" + (partialDays.map { "同期（前 \($0) 天）" } ?? "") + "比。")
                     Spacer()
                     Text("专注 \(FocusFormat.duration(current.focusMinutes))"
                          + (current.workoutMinutes > 0 ? " · 锻炼 \(FocusFormat.duration(current.workoutMinutes))" : ""))
@@ -120,7 +124,8 @@ struct FocusCategoryBreakdown: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 ForEach(rows) { item in
-                    FocusCategoryRow(item: item, depth: 0, scale: scale, previous: previous, previousName: previousName)
+                    FocusCategoryRow(item: item, depth: 0, scale: scale, previous: previous,
+                                     previousName: partialDays == nil ? previousName : previousName + "同期")
                 }
                 Text("分类按 健康/专注分类.md：“做什么”是分层写的按它分，以前随手写的按“旧名字对照”归，都对不上的算“未分类”。"
                      + "锻炼是 健康/训练记录/ 里写了用时的训练，不算进专注时长。")
@@ -182,7 +187,7 @@ private struct FocusCategoryRow: View {
                     .frame(width: 96, alignment: .trailing)
                 Text(delta).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     .frame(width: 110, alignment: .trailing)
-                    .help("\(previousName) \(FocusFormat.duration(previous.minutes(at: item.path)))")
+                    .help("\(previousName) \(FocusFormat.duration(previous.minutes(at: item.path, fromWorkouts: item.fromWorkouts)))")
                 Spacer(minLength: 0)
             }
             if expanded {
@@ -195,7 +200,7 @@ private struct FocusCategoryRow: View {
 
     /// 和上一段时间比：“+25 分钟”“−1 小时 5 分”“一样”，上一段没有写“\(previousName)没有”
     private var delta: String {
-        let before = previous.minutes(at: item.path)
+        let before = previous.minutes(at: item.path, fromWorkouts: item.fromWorkouts)
         let d = (item.minutes - before).rounded()
         if before <= 0 { return item.minutes > 0 ? "\(previousName)没有" : "—" }
         if d == 0 { return "一样" }

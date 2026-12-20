@@ -176,7 +176,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   - **专注分类**（2026-12-20）：`健康/专注分类.md`（`type: focus-categories`，总管和用户维护，App 只读；`LifeOSCore/FocusCategories.swift`，测试 `FocusCategoryTests`）：
     `## 分类` 嵌套列表最多三层，`## 旧名字对照` 表 `| 旧写法包含 | 归到 |`（包含匹配、第一条命中）。手机选择器“最近用过”“今天的事项”下面多一节“分类”，一层层点（`FocusCategoryList`），
     第三层自动多“没细分”（停在第二层），没孩子的项直接选；写进“做什么”的是 `科研 › agentic judge › 读论文`（每段按 `FocusLink.sanitize` 洗过，`FocusCategories.label`）；搜索时列出整条路径。文件没有 = 这一节不出现。
-    电脑版专注周 / 月“按分类分”（`FocusBreakdown.build`，`FocusCategoryBreakdown`）：有 ` › ` 按它切，否则旧名字对照，否则“未分类”；休息不算；可展开到二、三层，右边和上周 / 上个月比。
+    电脑版专注周 / 月“按分类分”（`FocusBreakdown.build`，`FocusCategoryBreakdown`）：有 ` › ` 按它切，否则旧名字对照，否则“未分类”；休息不算；可展开到二、三层，右边和上周 / 上个月比（还没过完时和同期比：`FocusBreakdown.comparison`）；训练记录那支 id 带前缀、`minutes(at:fromWorkouts:)` 分开查，专注里写“锻炼 › …”也不撞。
     **锻炼**来自 `健康/训练记录/` 的 `duration`（`HealthStore.minutes`：`20:29` 分:秒、`1:05:00`），第二层按 kind（跑步 / 力量 / 其他），标“来自训练记录”，**不算进专注时长**（今天卡片、收藏积分不变）。调试 `-debugFocusExpand 1` 截图时全部展开。
   - 训练：今天页“今天练什么”（`PhoneWorkoutView.swift` 的 `PhoneTrainingSection`，按 `训练计划.md` 今天那行 + `动作/` 的目标和 `Exercise.suggestedWeight`）→ 全屏训练页；
     `WorkoutModel.swift`：做完一组 → 组间休息（`Exercise.defaultRest`，±15 秒记在 UserDefaults `workoutRestSeconds`，没做满 +30 秒），

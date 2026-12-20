@@ -103,17 +103,20 @@ public struct FocusCategories: Equatable, Sendable {
                 i += 1
                 let kids = build(&i, level: level + 1)
                 if level < maxDepth {
-                    if let k = out.firstIndex(where: { $0.name == name }) {
-                        out[k].children += kids    // 同名合并
-                    } else {
-                        out.append(FocusCategory(name: name, children: level + 1 < maxDepth ? kids : []))
-                    }
+                    // 同名合并（孩子也逐层合并，免得孙层出现重名）
+                    merge(FocusCategory(name: name, children: level + 1 < maxDepth ? kids : []), into: &out)
                 }
             }
             return out
         }
         var i = 0
         return build(&i, level: 0)
+    }
+
+    /// 把一项并进列表：同名的合并孩子（递归），不同名的接在后面
+    static func merge(_ c: FocusCategory, into list: inout [FocusCategory]) {
+        guard let k = list.firstIndex(where: { $0.name == c.name }) else { list.append(c); return }
+        for kid in c.children { merge(kid, into: &list[k].children) }
     }
 
     /// `| 旧写法包含 | 归到 |`：第一张表，按表头找列（找不到就第一、二列）
@@ -177,7 +180,8 @@ public struct FocusCategories: Equatable, Sendable {
 
 /// 分类统计的一项（可以展开到下一层）
 public struct FocusCategoryTotal: Equatable, Sendable, Identifiable {
-    public var id: String { path.joined(separator: FocusCategories.separator) }
+    /// 训练记录那一支加前缀：专注里也可能写了“锻炼 › …”，两边路径会一样
+    public var id: String { (fromWorkouts ? "训练记录:" : "") + path.joined(separator: FocusCategories.separator) }
     public var path: [String]
     public var name: String { path.last ?? "" }
     public var minutes: Double
@@ -203,9 +207,9 @@ public struct FocusBreakdown: Equatable, Sendable {
 
     public static let workoutCategory = "锻炼"
 
-    /// 某条路径的分钟（和上周比用）；没有 = 0
-    public func minutes(at path: [String]) -> Double {
-        var list = items
+    /// 某条路径的分钟（和上周比用）；没有 = 0。`fromWorkouts` 分开专注里的“锻炼 › …”和训练记录那一支
+    public func minutes(at path: [String], fromWorkouts: Bool = false) -> Double {
+        var list = items.filter { $0.fromWorkouts == fromWorkouts }
         var found: FocusCategoryTotal?
         for (i, name) in path.enumerated() {
             guard let n = list.first(where: { $0.path[i] == name }) else { return 0 }
@@ -213,6 +217,19 @@ public struct FocusBreakdown: Equatable, Sendable {
             list = n.children
         }
         return found?.minutes ?? 0
+    }
+
+    /// 拿来比较的两段时间：这段时间还没过完（`now` 在里面）时，只算到今天为止，上一段也只取同样多的天数（上一段不够就到它结束）；
+    /// 已经过完或还没开始的，两段都是完整的。`partialDays` 是只比前几天时的天数，完整比较是 nil。
+    public static func comparison(period: HealthPeriod, now: Date, calendar: Calendar)
+        -> (current: DateInterval, previous: DateInterval, partialDays: Int?) {
+        let cur = period.interval(calendar: calendar)
+        let prev = period.stepped(-1, calendar: calendar).interval(calendar: calendar)
+        guard cur.containsHalfOpen(now),
+              let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)), tomorrow < cur.end,
+              let days = calendar.dateComponents([.day], from: cur.start, to: tomorrow).day,
+              let prevEnd = calendar.date(byAdding: .day, value: days, to: prev.start) else { return (cur, prev, nil) }
+        return (DateInterval(start: cur.start, end: tomorrow), DateInterval(start: prev.start, end: min(prevEnd, prev.end)), days)
     }
 
     /// 训练记录的种类 → 第二层名字

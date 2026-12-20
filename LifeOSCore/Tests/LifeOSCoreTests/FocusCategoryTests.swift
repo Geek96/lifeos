@@ -152,14 +152,80 @@ updated: 2026-12-20
         #expect(b.minutes(at: ["科研", "agentic judge"]) == 60)
         #expect(b.minutes(at: ["科研", "agentic judge", "读论文"]) == 40)
         #expect(b.minutes(at: ["学习", "MATH 3406"]) == 30)
-        #expect(b.minutes(at: ["锻炼", "力量"]) == 50)
-        #expect(b.minutes(at: ["锻炼", "其他"]) == 30)
+        #expect(b.minutes(at: ["锻炼", "力量"], fromWorkouts: true) == 50)
+        #expect(b.minutes(at: ["锻炼", "其他"], fromWorkouts: true) == 30)
         #expect(b.minutes(at: ["开发"]) == 0)
 
         let prev = FocusBreakdown.build(focus: focus, workouts: workouts,
                                         in: HealthPeriod(scale: .week, anchor: at("2026-12-09")).interval(calendar: cal), categories: c)
         #expect(prev.minutes(at: ["科研", "agentic judge", "读论文"]) == 25)
         #expect(prev.workoutMinutes == 0)
+    }
+}
+
+// 审查后补的：锻炼同名、同名合并、同期比较
+@Suite struct FocusCategoryReviewTests {
+    private func f(_ start: String, _ m: Double, _ label: String) -> FocusSession {
+        FocusSession(start: at(start), end: at(start).addingTimeInterval(m * 60), minutes: m, label: label)
+    }
+    private func w(_ day: String, _ kind: HealthSession.Kind, _ m: Double) -> HealthSession {
+        HealthSession(fileURL: URL(fileURLWithPath: "/v/\(day).md"), date: at(day), kind: kind, title: "", note: "").with(minutes: m)
+    }
+
+    @Test func focusWorkoutCategoryDoesNotCollideWithWorkoutRecords() {
+        let c = FocusCategories.parse("## 旧名字对照\n| 旧写法包含 | 归到 |\n|---|---|\n| 拉伸 | 锻炼 › 拉伸 |")
+        let week = HealthPeriod(scale: .week, anchor: at("2026-12-16")).interval(calendar: cal)
+        let b = FocusBreakdown.build(focus: [f("2026-12-14 09:00", 20, "锻炼 › 跑步"), f("2026-12-14 10:00", 10, "拉伸")],
+                                     workouts: [w("2026-12-15", .run, 30)], in: week, categories: c)
+        #expect(b.items.count == 2)
+        #expect(Set(b.items.map(\.id)).count == 2)
+        #expect(b.focusMinutes == 30)
+        #expect(b.minutes(at: ["锻炼"]) == 30)
+        #expect(b.minutes(at: ["锻炼", "跑步"]) == 20)
+        #expect(b.minutes(at: ["锻炼"], fromWorkouts: true) == 30)
+        #expect(b.minutes(at: ["锻炼", "跑步"], fromWorkouts: true) == 30)
+        #expect(b.minutes(at: ["锻炼", "拉伸"], fromWorkouts: true) == 0)
+        // 只有训练记录时，专注那支取不到
+        let only = FocusBreakdown.build(focus: [], workouts: [w("2026-12-15", .run, 30)], in: week, categories: c)
+        #expect(only.minutes(at: ["锻炼"]) == 0)
+        #expect(only.minutes(at: ["锻炼"], fromWorkouts: true) == 30)
+    }
+
+    @Test func sameNameMergeDedupesGrandchildren() {
+        let c = FocusCategories.parse("""
+        ## 分类
+        - 科研
+          - judge
+            - 读论文
+        - 科研
+          - judge
+            - 读论文
+            - 写作
+          - 其他科研
+        """)
+        #expect(c.roots.map(\.name) == ["科研"])
+        #expect(c.roots[0].children.map(\.name) == ["judge", "其他科研"])
+        #expect(c.roots[0].children[0].children.map(\.name) == ["读论文", "写作"])
+    }
+
+    @Test func comparesSameLengthWhilePeriodIsRunning() {
+        // 2026-12-16 是周三（周一开始），本周到今天 3 天，和上周前 3 天比
+        let week = HealthPeriod(scale: .week, anchor: at("2026-12-16"))
+        let r = FocusBreakdown.comparison(period: week, now: at("2026-12-16 15:00"), calendar: cal)
+        #expect(r.partialDays == 3)
+        #expect(r.current == DateInterval(start: at("2026-12-14"), end: at("2026-12-17")))
+        #expect(r.previous == DateInterval(start: at("2026-12-07"), end: at("2026-12-10")))
+        // 过完的周：完整比较
+        let past = FocusBreakdown.comparison(period: week, now: at("2026-12-25 10:00"), calendar: cal)
+        #expect(past.partialDays == nil)
+        #expect(past.current == week.interval(calendar: cal))
+        // 最后一天也算过完
+        #expect(FocusBreakdown.comparison(period: week, now: at("2026-12-20 23:00"), calendar: cal).partialDays == nil)
+        // 3 月 30 日：上个月（2 月）只有 28 天，取到 2 月底
+        let month = HealthPeriod(scale: .month, anchor: at("2027-03-30"))
+        let m = FocusBreakdown.comparison(period: month, now: at("2027-03-30 09:00"), calendar: cal)
+        #expect(m.partialDays == 30)
+        #expect(m.previous == DateInterval(start: at("2027-02-01"), end: at("2027-03-01")))
     }
 }
 
