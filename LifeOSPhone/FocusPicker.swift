@@ -1,7 +1,9 @@
 import SwiftUI
 import LifeOSCore
 
-/// 专注“做什么”的选择器：分组、可搜索。来源：今天的事项、最近用过的、期末总进度的块、远景项目没勾的步骤。
+/// 专注“做什么”的选择器：分组、可搜索。来源：今天的事项、最近用过的、分类（`健康/专注分类.md`，12-20）、期末总进度的块、远景项目没勾的步骤。
+/// 分类一层层点进去（方向 › 具体 › 可选的细分），第三层自动多一个“没细分”（停在第二层）；选中的写成 `科研 › agentic judge › 读论文`。
+/// 搜索时分类直接列出能选的整条路径。没有分类文件时这一节不出现。
 /// 选了期末 / 远景的，专注结束时会问“这块怎么样了”，记在专注记录里（App 不改期末总进度；远景步骤选“做完了”时手机直接勾上）。
 struct FocusPickerSheet: View {
     @Environment(PhoneModel.self) private var model
@@ -19,6 +21,20 @@ struct FocusPickerSheet: View {
                 let recent = filtered(recentChoices)
                 if !recent.isEmpty {
                     Section("最近用过") { ForEach(recent) { row($0) } }
+                }
+                if !model.focusCategories.isEmpty {
+                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Section("分类") {
+                            ForEach(model.focusCategories.roots) { c in categoryRow(c, path: []) }
+                        }
+                    } else {
+                        let paths = matchingCategoryPaths
+                        if !paths.isEmpty {
+                            Section("分类") {
+                                ForEach(paths, id: \.self) { p in row(Choice(label: FocusCategories.label(p))) }
+                            }
+                        }
+                    }
                 }
                 ForEach(model.finals) { course in
                     let blocks = course.blocks.filter { matches($0.name, course.name) }
@@ -57,7 +73,32 @@ struct FocusPickerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }
+            .navigationDestination(for: CategoryRoute.self) { route in
+                FocusCategoryList(path: route.path, categories: model.focusCategories) { label in
+                    onPick(label, nil)
+                    dismiss()
+                }
+            }
         }
+    }
+
+    // MARK: - 分类
+
+    /// 分类里点进下一层（按路径）
+    struct CategoryRoute: Hashable { var path: [String] }
+
+    /// 分类的一项：有下一层的点进去，没有的直接选
+    @ViewBuilder private func categoryRow(_ c: FocusCategory, path: [String]) -> some View {
+        if c.children.isEmpty {
+            row(Choice(label: FocusCategories.label(path + [c.name]), title: c.name))
+        } else {
+            NavigationLink(value: CategoryRoute(path: path + [c.name])) { Text(c.name) }
+        }
+    }
+
+    /// 搜索时：能直接选的整条路径里包含搜索词的
+    private var matchingCategoryPaths: [[String]] {
+        model.focusCategories.selectablePaths.filter { matches(FocusCategories.label($0)) }
     }
 
     // MARK: - 一行
@@ -141,8 +182,62 @@ struct FocusPickerSheet: View {
 
     private var isEmpty: Bool {
         filtered(todayTitles.map { Choice(label: $0) }).isEmpty && filtered(recentChoices).isEmpty
+            && (query.trimmingCharacters(in: .whitespaces).isEmpty ? model.focusCategories.isEmpty : matchingCategoryPaths.isEmpty)
             && !model.finals.contains { c in c.blocks.contains { matches($0.name, c.name) } }
             && !model.vision.openSteps.contains { e in e.steps.contains { matches($0.text, e.project.title) } }
+    }
+}
+
+/// 分类的下一层：有再下一层的点进去，没有的直接选；第二层点进来的（第三层的列表）最后多一个“没细分”，选了就停在第二层
+struct FocusCategoryList: View {
+    let path: [String]
+    let categories: FocusCategories
+    let onPick: (String) -> Void
+
+    private var node: FocusCategory? {
+        var list = categories.roots
+        var found: FocusCategory?
+        for name in path {
+            guard let n = list.first(where: { $0.name == name }) else { return nil }
+            found = n
+            list = n.children
+        }
+        return found
+    }
+
+    var body: some View {
+        List {
+            if let node {
+                Section(path.joined(separator: FocusCategories.separator)) {
+                    ForEach(node.children) { c in
+                        if c.children.isEmpty || path.count + 1 >= FocusCategories.maxDepth {
+                            pickRow(c.name, label: FocusCategories.label(path + [c.name]))
+                        } else {
+                            NavigationLink(value: FocusPickerSheet.CategoryRoute(path: path + [c.name])) { Text(c.name) }
+                        }
+                    }
+                    if path.count == 2 {
+                        pickRow(FocusCategories.noDetail, label: FocusCategories.label(path), secondary: true)
+                    }
+                }
+            } else {
+                Text("这个分类不在了。").foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle(path.last ?? "分类")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func pickRow(_ title: String, label: String, secondary: Bool = false) -> some View {
+        Button { onPick(label) } label: {
+            HStack {
+                Text(title).foregroundStyle(secondary ? .secondary : .primary)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .tint(.primary)
+        .accessibilityHint(label)
     }
 }
 
