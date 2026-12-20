@@ -47,6 +47,17 @@ final class PhoneModel {
     var boardVersions: [AppVersionCard] = []
     var lastLoad: Date?
     var clock = Date()
+    /// 事项的定时提醒（v0.3.1）：每次重新读取后重排本地通知
+    @ObservationIgnored private let reminders = ReminderScheduler()
+    /// 现在排着几个提醒（设置页显示）
+    private(set) var reminderCount = 0
+    /// 没写 `remind` 的约定默认提前几分钟（0 = 关）；改了马上重排
+    var defaultRemindMinutes = ReminderScheduler.defaultEventMinutes {
+        didSet {
+            ReminderScheduler.defaultEventMinutes = defaultRemindMinutes
+            rescheduleReminders()
+        }
+    }
     /// 一句短提示（勾购物清单没写成时），几秒后自己消失
     var notice: String?
 
@@ -158,6 +169,14 @@ final class PhoneModel {
         }
         lastLoad = Date()
         clock = Date()
+        rescheduleReminders()
+    }
+
+    /// 按现在的事项重排提醒通知（只排本 App 的提醒，最近的 60 个）
+    func rescheduleReminders() {
+        guard vaultRoot != nil else { return }
+        reminders.reschedule(items: items, calendar: calendar)
+        reminderCount = reminders.lastCount
     }
 
     // MARK: - 唯一的写入：勾购物清单

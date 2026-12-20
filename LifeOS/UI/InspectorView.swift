@@ -67,6 +67,9 @@ struct LifeDetail: View {
             }
             if item.kind == .window, let h = item.estimateHours { Label("大概要 \(Fmt.hours(h))", systemImage: "hourglass") }
             if item.kind == .deadline { Label("提前 \(item.remindDays) 天出现在“快到了”", systemImage: "bell") }
+            // 定时提醒（`remind`，手机按它发通知；电脑只显示）
+            if let r = item.reminders { Label("提醒：\(RemindSpec.label(r))", systemImage: r.isEmpty ? "bell.slash" : "alarm") }
+            if let f = FocusCategories.normalizedLabel(item.focus) { Label("专注分类：\(f)", systemImage: "scope") }
             if item.addedBy == "agent" { Label("agent 添加", systemImage: "sparkles") }
         }
         .font(.callout)

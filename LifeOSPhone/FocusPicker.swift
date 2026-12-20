@@ -1,7 +1,7 @@
 import SwiftUI
 import LifeOSCore
 
-/// 专注“做什么”的选择器：分组、可搜索。来源：今天的事项、最近用过的、分类（`健康/专注分类.md`，12-20）、期末总进度的块、远景项目没勾的步骤。
+/// 专注“做什么”的选择器：分组、可搜索。来源：今天的事项（写了 `focus` 的选中后记分类路径）、最近用过的、分类（`健康/专注分类.md`，12-20）、期末总进度的块、远景项目没勾的步骤。
 /// 分类一层层点进去（方向 › 具体 › 可选的细分），第三层自动多一个“没细分”（停在第二层）；选中的写成 `科研 › agentic judge › 读论文`。
 /// 搜索时分类直接列出能选的整条路径。没有分类文件时这一节不出现。
 /// 选了期末 / 远景的，专注结束时会问“这块怎么样了”，记在专注记录里（App 不改期末总进度；远景步骤选“做完了”时手机直接勾上）。
@@ -14,7 +14,7 @@ struct FocusPickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                let today = filtered(todayTitles.map { Choice(label: $0, link: nil) })
+                let today = filtered(todayChoices)
                 if !today.isEmpty {
                     Section("今天的事项") { ForEach(today) { row($0) } }
                 }
@@ -104,13 +104,15 @@ struct FocusPickerSheet: View {
     // MARK: - 一行
 
     struct Choice: Identifiable {
-        var id: String { (link?.marker ?? "") + "#" + label }
+        var id: String { (link?.marker ?? "") + "#" + label + "#" + (title ?? "") }
         var label: String
         var link: FocusLink?
         /// 行里显示的字（期末 / 远景只显示块名或步骤，组名在小节标题上）
         var title: String?
         var status: FinalsBlock.Status?
         var detail: String = ""
+        /// 标题下面的小字（今天的事项写了 `focus` 时显示分类路径）
+        var caption: String?
     }
 
     // 有来源的一律用 `link.label`，和设置页 onChange 比较的是同一个字符串，选完不会被清掉
@@ -128,9 +130,15 @@ struct FocusPickerSheet: View {
                     Text(s.rawValue).foregroundStyle(s == .done ? .secondary : .primary)
                         .accessibilityLabel(statusName(s))
                 }
-                Text(c.title ?? c.label)
-                    .foregroundStyle(c.status == .done ? .secondary : .primary)
-                    .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(c.title ?? c.label)
+                        .foregroundStyle(c.status == .done ? .secondary : .primary)
+                        .multilineTextAlignment(.leading)
+                    if let caption = c.caption {
+                        Text(caption).font(.caption).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
                 Spacer(minLength: 0)
                 if !c.detail.isEmpty {
                     Text(c.detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -150,13 +158,11 @@ struct FocusPickerSheet: View {
 
     // MARK: - 来源
 
-    /// 今天的时间窗、带时间的安排（课除外）
-    private var todayTitles: [String] {
-        var seen = Set<String>()
-        return model.occurrences(in: model.dayRange(model.clock))
-            .filter { $0.style != .classSession && !$0.done }
-            .map(\.title)
-            .filter { seen.insert($0).inserted }
+    /// 今天的时间窗、带时间的安排（课除外）。事项写了 `focus` 的，行里显示标题、下面小字是分类，选中后“做什么”写分类路径（v0.3.1）
+    private var todayChoices: [Choice] {
+        FocusItemChoice.build(model.occurrences(in: model.dayRange(model.clock)), items: model.items).map {
+            Choice(label: $0.label, title: $0.title, caption: $0.category)
+        }
     }
 
     /// 最近用过的“做什么”（新的在前，去重，最多 12 个）；当时联动过的，接着带上来源
@@ -178,10 +184,10 @@ struct FocusPickerSheet: View {
         return texts.contains { $0.localizedStandardContains(q) }
     }
 
-    private func filtered(_ cs: [Choice]) -> [Choice] { cs.filter { matches($0.label) } }
+    private func filtered(_ cs: [Choice]) -> [Choice] { cs.filter { matches($0.label, $0.title ?? "") } }
 
     private var isEmpty: Bool {
-        filtered(todayTitles.map { Choice(label: $0) }).isEmpty && filtered(recentChoices).isEmpty
+        filtered(todayChoices).isEmpty && filtered(recentChoices).isEmpty
             && (query.trimmingCharacters(in: .whitespaces).isEmpty ? model.focusCategories.isEmpty : matchingCategoryPaths.isEmpty)
             && !model.finals.contains { c in c.blocks.contains { matches($0.name, c.name) } }
             && !model.vision.openSteps.contains { e in e.steps.contains { matches($0.text, e.project.title) } }

@@ -157,6 +157,12 @@ public struct FocusCategories: Equatable, Sendable {
         return out
     }
 
+    /// 随手写的分类路径（事项的 `focus` 字段等）→ 规整后的“做什么”文字（` › ` 分隔、每段洗过）；空的返回 nil
+    public static func normalizedLabel(_ text: String) -> String? {
+        let l = label(splitPath(text))
+        return l.isEmpty ? nil : l
+    }
+
     // MARK: - 统计
 
     /// 分层文字 → 路径（按 `›` 切开、去空白、去空段，最多三层）
@@ -164,7 +170,7 @@ public struct FocusCategories: Equatable, Sendable {
         Array(s.components(separatedBy: "›").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(maxDepth))
     }
 
-    /// 一段专注归到哪一类：“做什么”里有 ` › ` 就按它切；否则按旧名字对照（包含、第一条命中）；都不是就“未分类”
+    /// 一段专注归到哪一类：“做什么”里有 ` › ` 就按它切；否则按旧名字对照（包含、第一条命中）；再否则和第一层同名的算那一层；都不是就“未分类”
     public func classify(_ label: String) -> [String] {
         let t = label.trimmingCharacters(in: .whitespaces)
         if t.contains(Self.separator) {
@@ -172,6 +178,8 @@ public struct FocusCategories: Equatable, Sendable {
             if !p.isEmpty { return p }
         }
         if !t.isEmpty, let a = aliases.first(where: { t.contains($0.contains) }) { return a.path }
+        // 只有一层的分类（比如没有孩子的“杂事”）选中后写的就是名字本身；旧名字对照没对上时按第一层同名算
+        if !t.isEmpty, roots.contains(where: { $0.name == t }) { return [t] }
         return [Self.unclassified]
     }
 }
@@ -286,5 +294,41 @@ public struct FocusBreakdown: Equatable, Sendable {
             }
             .sorted { $0.minutes != $1.minutes ? $0.minutes > $1.minutes : $0.name < $1.name }
         }
+    }
+}
+
+// MARK: - 专注选择器：今天的事项（v0.3.1）
+
+/// 专注选择器“今天的事项”里的一项：显示事项标题；写了 `focus` 的事项，选中后“做什么”写分类路径
+public struct FocusItemChoice: Equatable, Sendable, Identifiable {
+    public var id: String { title + "#" + label }
+    /// 行里显示的（这一次的标题）
+    public var title: String
+    /// 选中后写进“做什么”的：有 `focus` 是规整过的分类路径，没有就是标题
+    public var label: String
+    /// 有 `focus` 时显示在标题下面的小字（就是 `label`）；没有为 nil
+    public var category: String?
+
+    public init(title: String, label: String, category: String? = nil) {
+        self.title = title
+        self.label = label
+        self.category = category
+    }
+
+    /// 今天的出现 → 选择器里的项：课（上课时间块）和办好了的不要，按标题去重（先出现的留下）。
+    /// 生活事项按 `itemID` 找到文件，读它的 `focus`；其他图层（课程截止、物品、出行…）没有 `focus`，照旧用标题。
+    public static func build(_ occurrences: [Occurrence], items: [LifeItem]) -> [FocusItemChoice] {
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<String>()
+        var out: [FocusItemChoice] = []
+        for o in occurrences where o.style != .classSession && !o.done {
+            guard seen.insert(o.title).inserted else { continue }
+            if let id = o.itemID, let item = byID[id], let cat = FocusCategories.normalizedLabel(item.focus) {
+                out.append(FocusItemChoice(title: o.title, label: cat, category: cat))
+            } else {
+                out.append(FocusItemChoice(title: o.title, label: o.title))
+            }
+        }
+        return out
     }
 }

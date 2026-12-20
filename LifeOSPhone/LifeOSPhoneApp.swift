@@ -136,6 +136,19 @@ struct PhoneSettingsSheet: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
+                    Picker("没写提醒的约定", selection: Binding(get: { model.defaultRemindMinutes },
+                                                          set: { model.defaultRemindMinutes = $0 })) {
+                        ForEach(ReminderPlanner.defaultEventChoices, id: \.self) { m in
+                            Text(m == 0 ? "关" : "提前 \(m) 分钟").tag(m)
+                        }
+                    }
+                    LabeledContent("接下来要提醒", value: "\(model.reminderCount) 次")
+                } header: {
+                    Text("提醒")
+                } footer: {
+                    Text("事项里写了 remind（比如 remind: 1d, 15m）的按它提醒；没写的约定按上面这项，默认关。只排最近的 \(ReminderPlanner.maxPending) 个，打开 App 或重新读取时更新。")
+                }
+                Section {
                     Text("在“快捷指令 → 自动化 → 新建 → App”里选你常用的 App，勾“已打开”和“已关闭”，选“立即运行”、关掉“运行时通知”，动作选 LifeOS 的“记一下用了手机”。早上第一次用手机时，LifeOS 按“晚上最后一次用 → 早上第一次用”补记昨晚的睡眠；那天已经记过的不动。")
                         .font(.footnote).foregroundStyle(.secondary)
                     LabeledContent("这 3 天记到的次数", value: "\(PhoneUsage.events.count)")
