@@ -21,15 +21,20 @@ struct MainView: View {
             ContentView()
                 .frame(minWidth: Self.detailMinWidth)
                 .toolbar {
+                    // 工具栏按钮一直都在，不随页面出现 / 消失，用不上时只变灰。
+                    // 以前用 if 按页面增减按钮，macOS 27 上切到今天 / 周 / 月时工具栏重排约束出错，AppKit 抛异常闪退
+                    // （12-21 MacBook 崩溃报告：-[NSView _updateConstraintsForSubtreeIfNeeded…] 里 _crashOnException）。
                     ToolbarItemGroup(placement: .navigation) {
-                        if model.page == .week || model.page == .month || model.page == .today {
-                            Button { model.step(-1) } label: { Label("往前", systemImage: "chevron.left") }
-                                .help("往前（⌘[）")
-                            Button("今天") { model.anchor = Date() }
-                                .help("回到今天（⌘T）")
-                            Button { model.step(1) } label: { Label("往后", systemImage: "chevron.right") }
-                                .help("往后（⌘]）")
-                        }
+                        let onCalendar = model.page == .week || model.page == .month || model.page == .today
+                        Button { model.step(-1) } label: { Label("往前", systemImage: "chevron.left") }
+                            .help("往前（⌘[）")
+                            .disabled(!onCalendar)
+                        Button("今天") { model.anchor = Date() }
+                            .help("回到今天（⌘T）")
+                            .disabled(!onCalendar)
+                        Button { model.step(1) } label: { Label("往后", systemImage: "chevron.right") }
+                            .help("往后（⌘]）")
+                            .disabled(!onCalendar)
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
                         Menu {
@@ -42,14 +47,13 @@ struct MainView: View {
                             model.newItem(kind: .event)
                         }
                         .help("新建约定（⌘N）；点箭头选期限或时间窗")
-                        if model.page?.hidesEmptyInspector != true || model.selected != nil {
-                            Button {
-                                model.showInspector.toggle()
-                            } label: {
-                                Label(model.showInspector ? "隐藏检查器" : "显示检查器", systemImage: "sidebar.trailing")
-                            }
-                            .help("显示或隐藏右栏（⌥⌘I）")
+                        Button {
+                            model.showInspector.toggle()
+                        } label: {
+                            Label(model.showInspector ? "隐藏检查器" : "显示检查器", systemImage: "sidebar.trailing")
                         }
+                        .help("显示或隐藏右栏（⌥⌘I）")
+                        .disabled(model.page?.hidesEmptyInspector == true && model.selected == nil)
                     }
                 }
                 // 健康三页、看板没选中东西时收起右栏，把宽度让给内容（点了训练事项照常打开）
