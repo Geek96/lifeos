@@ -42,7 +42,13 @@ struct MonthView: View {
                 }
             }
             .background(.separator.opacity(0.5))
+            // 格子的最小高度不能跟着内容走：事项一多，6 行格子撑出来的最小高度会超过窗口，
+            // 分栏视图跟着改中间那栏的最小尺寸、再重排，在 macOS 27 上进了死循环闪退（12-21 MacBook 崩溃报告：
+            // SplitViewChildController.hostingView(_:didUpdateMinSize:maxSize:) → _postWindowNeedsUpdateConstraints）。
+            // 这里把最小尺寸定成 0，放不下的事项在格子里裁掉（格子本来就只列前 4 件，多的写“还有 N 项”）。
+            .frame(minHeight: 0, maxHeight: .infinity)
         }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -73,7 +79,8 @@ struct DayCell: View {
             Spacer(minLength: 0)
         }
         .padding(4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
         .background(level == .busy ? Theme.orange.opacity(0.06) : Color.clear)
         .background(.background)
         .opacity(inMonth ? 1 : 0.55)

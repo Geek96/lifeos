@@ -31,11 +31,13 @@ final class AppModel {
 
     var page: Page? = {
         #if DEBUG
-        // 调试：`-debugPage rest` 启动时直接打开时间管理页，`-debugPage podcast` 打开讲稿页，`-debugPage board` 打开看板
+        // 调试：`-debugPage rest` 启动时直接打开时间管理页，`-debugPage podcast` 打开讲稿页，`-debugPage board` 打开看板，`week` / `month` 打开周 / 月
         switch UserDefaults.standard.string(forKey: "debugPage") {
         case "rest": return .rest
         case "podcast": return .podcast
         case "board": return .board
+        case "week": return .week
+        case "month": return .month
         default: break
         }
         #endif
