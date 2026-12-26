@@ -34,6 +34,9 @@ enum Theme {
     static let purple = dynamic(light: 0x7E22CE, dark: 0xC99BFF)
     static let teal = dynamic(light: 0x0F766E, dark: 0x4FD1C5)
 
+    /// 次要文字、小字。系统的 secondary 在白底只有约 3.4:1，这个在白卡片、灰底、标签底上都过 4.5:1
+    static let quiet = dynamic(light: 0x5B606A, dark: 0xA9ADB7)
+
     static let blue = dynamic(light: 0x1D4ED8, dark: 0x7CB4FF)
     static let indigo = dynamic(light: 0x4338CA, dark: 0xA5B4FC)
 

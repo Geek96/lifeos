@@ -31,12 +31,12 @@ struct SidebarView: View {
                     HStack {
                         Text("看板")
                         Spacer()
-                        let pending = model.boardDecisions.filter(\.isPending).count
+                        let pending = model.boardData.home.attentionCount
                         if pending > 0 {
                             Text("\(pending)")
                                 .font(.caption.weight(.semibold)).monospacedDigit()
                                 .tagCapsule(.secondary, horizontal: 7, vertical: 1)
-                                .accessibilityLabel("\(pending) 件要你决定")
+                                .accessibilityLabel("\(pending) 件有时限或等你一句话")
                         }
                     }
                 } icon: { Image(systemName: "rectangle.3.group") }

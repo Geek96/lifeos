@@ -1,5 +1,61 @@
+import ImageIO
 import SwiftUI
 import LifeOSCore
+
+/// 正文里的本地图片从哪找：文档自己的位置和 vault 根（没给就只显示图片说明）
+struct MarkdownFiles: Equatable, Sendable {
+    var document: URL
+    var vault: URL
+}
+
+extension EnvironmentValues {
+    @Entry var markdownFiles: MarkdownFiles? = nil
+}
+
+/// 正文里的一张图。读图放后台、按显示大小缩（长截图、几千像素的照片都不会占满内存）；找不到就写一句
+struct MarkdownImageView: View {
+    let image: MarkdownImage
+    @Environment(\.markdownFiles) private var files
+    @State private var loaded: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            if let loaded {
+                Image(decorative: loaded, scale: 1).resizable().scaledToFit()
+                    // 不放大小图；手机截图这类窄图在电脑上不撑满
+                    .frame(maxWidth: min(CGFloat(loaded.width), loaded.height > loaded.width ? 420 : .infinity))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small).strokeBorder(Color.primary.opacity(0.1)))
+                    .accessibilityElement()
+                    .accessibilityLabel(image.alt.isEmpty ? "图片" : "图片：\(image.alt)")
+                    .accessibilityAddTraits(.isImage)
+                if !image.alt.isEmpty { Text(image.alt).font(.caption).foregroundStyle(Theme.quiet).accessibilityHidden(true) }
+            } else if failed {
+                Label("图片没找到：\(image.alt.isEmpty ? image.target : image.alt)", systemImage: "photo.badge.exclamationmark")
+                    .font(.caption).foregroundStyle(Theme.quiet)
+            } else {
+                RoundedRectangle(cornerRadius: Theme.Radius.small).fill(.quaternary.opacity(0.35)).frame(height: 160).overlay(ProgressView())
+            }
+        }
+        .task(id: files) {
+            guard let files else { failed = true; return }
+            let target = image.target
+            let result = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard let url = MarkdownImage.resolve(target, document: files.document, vault: files.vault),
+                      let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let info = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+                      let w = info[kCGImagePropertyPixelWidth] as? Double, let h = info[kCGImagePropertyPixelHeight] as? Double, w > 0, h > 0 else { return nil }
+                // 宽缩到 1400 以内，长图最长 8000
+                let k = min(1, 1400 / w, 8000 / h)
+                return CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                                    kCGImageSourceThumbnailMaxPixelSize: Int(max(w, h) * k)] as CFDictionary)
+            }.value
+            loaded = result
+            failed = result == nil
+        }
+    }
+}
 
 /// 正文显示：普通行按行内 Markdown 渲染（标题加粗、列表加圆点），`| … |` 表格画成真正的表格，``` 围起来的画成等宽代码块。
 /// `largeHeadings` 打开时（读长文档用，比如看板的草案）`#` 标题单独成块、按级别放大。
@@ -14,6 +70,7 @@ struct MarkdownBlocks: View {
         case table(MarkdownTable.Table)
         case heading(Int, String)
         case code(String)
+        case image(MarkdownImage)
     }
 
     var body: some View {
@@ -22,6 +79,7 @@ struct MarkdownBlocks: View {
                 switch block {
                 case .text(let s): Text(Self.inline(s)).textSelection(.enabled)
                 case .table(let t): MarkdownTableView(table: t)
+                case .image(let m): MarkdownImageView(image: m)
                 case .heading(let level, let s):
                     Text(Self.inline(s))
                         .font(Self.headingFont(level))
@@ -92,6 +150,10 @@ struct MarkdownBlocks: View {
                 code = []
             } else if t.hasPrefix("|") {
                 rows.append(line)
+            } else if t.hasPrefix("!["), let m = MarkdownImage.parse(line) {
+                flushRows()
+                flushProse()
+                out.append(.image(m))
             } else if headings, t.hasPrefix("#"), let h = heading(t) {
                 flushRows()
                 flushProse()
@@ -143,7 +205,7 @@ struct MarkdownTableView: View {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
             GridRow {
                 ForEach(Array(cells(table.header).enumerated()), id: \.offset) { _, h in
-                    Text(MarkdownBlocks.inline(h)).fontWeight(.semibold).foregroundStyle(.secondary)
+                    Text(MarkdownBlocks.inline(h)).fontWeight(.semibold).foregroundStyle(Theme.quiet)
                 }
             }
             Divider().gridCellUnsizedAxes(.horizontal)

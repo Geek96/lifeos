@@ -39,6 +39,9 @@ public struct BoardProject: Identifiable, Equatable, Sendable {
     /// 只有电脑版用（看板按愿景分组、远景页列相关项目），手机看板不看它。
     public var vision: String = ""
 
+    /// `board-todo` 生成的“要你做的”汇总卡（内容都来自别的项目卡，首页直接读项目卡，不再列它）
+    public var isTodoSummary: Bool { fileURL.deletingPathExtension().lastPathComponent == "要你做的" }
+
     public static func parse(text: String, fileURL: URL) -> BoardProject? {
         let doc = Frontmatter.parse(text)
         let f = doc.fields
@@ -238,13 +241,15 @@ public struct BoardStore: Sendable {
     }
 
     /// 一层 .md，跳过隐藏文件、软链接和 Syncthing 冲突副本；文件夹不存在 = 空
-    static func markdownFiles(in dir: URL) -> [URL] {
+    static func markdownFiles(in dir: URL) -> [URL] { files(in: dir, ext: "md") }
+
+    static func files(in dir: URL, ext: String) -> [URL] {
         let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isRegularFileKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys,
                                                                   options: [.skipsHiddenFiles])) ?? []
         // 跳过软链接（可能指到文件夹外面）和不是普通文件的
         return files.filter { url in
-            guard url.pathExtension == "md", !DispatchStore.isConflictCopy(url),
+            guard url.pathExtension == ext, !DispatchStore.isConflictCopy(url),
                   let v = try? url.resourceValues(forKeys: Set(keys)) else { return false }
             return v.isSymbolicLink != true && v.isRegularFile == true
         }

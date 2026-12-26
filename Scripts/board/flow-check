@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""校验推进图 JSON：字段、编号、前置在不在、有没有绕圈、日期、项目卡标题。
+用法：flow-check 文件.json …            只看文件本身
+     flow-check --vault <vault> [名字 …]  校验 派活/推进/ 里的（不写名字 = 全部），并核对项目卡标题
+有错误返回 1；提醒不影响返回值。"""
+import argparse, json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import flowlib as F
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("names", nargs="*"); ap.add_argument("--vault")
+a = ap.parse_args()
+projects, paths = None, a.names
+if a.vault:
+    v = os.path.expanduser(a.vault); d = os.path.join(v, "派活", "推进")
+    projects = F.project_cards(v)
+    names = a.names or [f[:-5] for f in sorted(os.listdir(d)) if f.endswith(".json") and not f.startswith(".") and ".sync-conflict-" not in f] if os.path.isdir(d) else a.names
+    paths = [os.path.join(d, n + ".json") for n in names]
+if not paths: sys.exit("没有要校验的推进图")
+bad = 0
+for p in paths:
+    name = os.path.basename(p)
+    try: err, warn = F.check(F.load(p), projects)
+    except FileNotFoundError: err, warn = ["没有这个文件"], []
+    except (json.JSONDecodeError, UnicodeDecodeError) as e: err, warn = [f"不是合法的 JSON：{e}"], []
+    bad += bool(err)
+    print(f"{'✗' if err else '✓'} {name}" + ("" if err or warn else "：没问题"))
+    for x in err: print("  错误：" + x)
+    for x in warn: print("  提醒：" + x)
+sys.exit(1 if bad else 0)

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "title": "登封上线",
+  "project": "山石录（访古）",
+  "goal": "网站上能看登封 25 处",
+  "status": "在用",
+  "updated": "2026-12-26 21:36",
+  "note": "做完的几步照项目卡；没做的步骤、先后和用时是拆的时候估的，还没核过。",
+  "steps": [
+    {"id": 1, "title": "定登封先试", "who": "你", "after": [], "state": "做完", "goal": "选一个城市先走一遍全流程", "doneWhen": "12-22 定稿", "end": "2026-12-22"},
+    {"id": 2, "title": "25 处档案", "who": "后台", "agent": "Claude", "after": [1], "state": "做完", "goal": "登封每一处都有一份能查证的档案", "doneWhen": "25 份都独立核对过", "start": "2026-12-22", "end": "2026-12-25"},
+    {"id": 3, "title": "网站和域名", "who": "后台", "agent": "Claude", "after": [1], "state": "做完", "goal": "公开网站能打开", "doneWhen": "杭州 74 处在线", "start": "2026-12-24", "end": "2026-12-25"},
+    {"id": 4, "title": "总图和三块底图", "who": "后台", "agent": "Claude", "after": [1], "state": "做完", "goal": "登封总图、少林、嵩阳、告成三块底图", "doneWhen": "四张入库，方位核对过", "start": "2026-12-23", "end": "2026-12-24"},
+    {"id": 5, "title": "定收录标准", "who": "你", "after": [1], "state": "没开始", "minutes": 12, "goal": "定下什么地方收、什么地方不收", "doneWhen": "收录标准的 4 条都有答复", "link": "派活/草案/山石录-收录标准和说明页（合并，12-26）.md"},
+    {"id": 6, "title": "定网站怎么改", "who": "你", "after": [1], "state": "没开始", "minutes": 15, "goal": "看网站评审，定先做三页样板行不行", "doneWhen": "你说三页样板行或不行", "link": "派活/草案/山石录-网站评审（合并，12-26）.md"},
+    {"id": 7, "title": "传三祖庵塔底图", "who": "你", "after": [1], "state": "没开始", "minutes": 6, "goal": "把塔的底图传进 Flow，后台才能照着画", "doneWhen": "Flow 里看得到这张图"},
+    {"id": 8, "title": "23 张封面和图案", "who": "后台", "agent": "Gemini", "after": [2], "state": "做完", "goal": "登封 23 处有封面和地图图案", "doneWhen": "都入库", "start": "2026-12-23", "end": "2026-12-26"},
+    {"id": 9, "title": "核对公开范围", "who": "后台", "agent": "Claude", "after": [2], "state": "做完", "goal": "确认每处写到多细", "doneWhen": "清单逐条核过"},
+    {"id": 10, "title": "补 4 份公开稿", "who": "后台", "agent": "Claude", "after": [2, 5], "state": "没开始", "minutes": 60, "goal": "还没有公开稿的 4 处补上", "doneWhen": "过公开规则检查"},
+    {"id": 11, "title": "重对 21 份旧稿", "who": "后台", "agent": "Claude", "after": [2, 5], "state": "没开始", "minutes": 60, "goal": "照新标准再对一遍旧稿", "doneWhen": "没有过期内容"},
+    {"id": 12, "title": "改页面样子", "who": "后台", "agent": "Claude", "after": [3, 6], "state": "没开始", "minutes": 180, "goal": "照评审把重复的几节合并", "doneWhen": "三页样板你点头，浏览测试过"},
+    {"id": 13, "title": "画三祖庵塔", "who": "后台", "agent": "Gemini", "after": [2, 7], "state": "没开始", "minutes": 30, "goal": "补上三祖庵塔的封面", "doneWhen": "层数、形制和照片对得上"},
+    {"id": 14, "title": "补一张封面", "who": "后台", "agent": "Gemini", "after": [2], "state": "没开始", "minutes": 60, "goal": "补上缺的一张封面", "doneWhen": "找到照片才画"},
+    {"id": 15, "title": "抠两个图案", "who": "后台", "agent": "Claude", "after": [13, 14], "state": "没开始", "minutes": 18, "goal": "从两张新封面里抠出地图图案", "doneWhen": "放上图不重叠"},
+    {"id": 16, "title": "试生成登封", "who": "后台", "agent": "Claude", "after": [4, 8, 9, 10, 11, 12], "better": [15], "state": "没开始", "minutes": 30, "goal": "在本机把登封的页面全部生成一遍", "doneWhen": "公开规则检查没报错"},
+    {"id": 17, "title": "独立审查", "who": "后台", "agent": "Claude", "after": [16], "state": "没开始", "minutes": 60, "goal": "由没参与的 agent 只读审一遍", "doneWhen": "没有拦上线的问题"},
+    {"id": 18, "title": "浏览测试", "who": "后台", "agent": "Claude", "after": [16], "state": "没开始", "minutes": 30, "goal": "手机、电脑的尺寸都点一遍", "doneWhen": "手机、电脑都过"},
+    {"id": 19, "title": "你看一眼", "who": "你", "after": [17, 18], "state": "没开始", "minutes": 12, "goal": "上线前最后看一遍", "doneWhen": "你说“上”"},
+    {"id": 20, "title": "登封上线", "who": "后台", "agent": "Claude", "after": [19], "state": "没开始", "minutes": 18, "goal": "发到线上", "doneWhen": "线上文件核对一致"}
+  ]
+}

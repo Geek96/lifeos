@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""更新推进图的一步，同时在对应项目卡的“## 进展记录”最上面加一行。
+用法：flow-step --vault <vault> 登封上线 12 做完 "三页样板通过"
+     状态：没开始 / 在做 / 做完 / 不做了
+     --date 2026-12-26     这件事是哪天的（默认今天，按 派活/看板.json 的时区）
+     --dry-run             只看会改成什么，不写
+先全部算好、校验过才写；两个文件各自原子替换，第二个写不成就把第一个改回去。"""
+import argparse, json, os, re, sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import flowlib as F
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("flow"); ap.add_argument("step"); ap.add_argument("state", choices=F.STATES); ap.add_argument("text")
+ap.add_argument("--vault", required=True); ap.add_argument("--date"); ap.add_argument("--dry-run", action="store_true")
+ap.add_argument("--timezone", help="默认读 派活/看板.json")
+a = ap.parse_args()
+die = lambda s: sys.exit("没写：" + s)
+
+vault = os.path.expanduser(a.vault)
+if "/" in a.flow or a.flow.startswith("."): die("推进图只写名字，不写路径")
+path = os.path.join(vault, "派活", "推进", a.flow + ".json")
+text = " ".join(a.text.split())
+if not text: die("进展那句话是空的")
+now = datetime.now(ZoneInfo(a.timezone or F.board_timezone(vault))); day = a.date or f"{now:%Y-%m-%d}"
+if not F.parse_date(day) or " " in day: die("--date 要写成 2026-12-26")
+try:
+    before = F.read_raw(path)
+    flow = json.loads(before)
+except FileNotFoundError: die(f"没有 {path}")
+except ValueError as e: die(f"{a.flow}.json 不是合法的 JSON：{e}")
+cards = F.project_cards(vault)
+err, _ = F.check(flow, cards)
+if err: die("图本来就有错，先改好：\n  " + "\n  ".join(err))
+step = next((s for s in flow["steps"] if str(s["id"]) == a.step), None)
+if step is None: die(f"图里没有 {a.step} 号")
+old = step["state"]
+waits = F.waiting_for(flow, step)
+if a.state in ("在做", "做完") and waits: print(f"提醒：{a.step} 号前面的 {'、'.join(waits)} 号还没做完", file=sys.stderr)
+
+step["state"] = a.state
+if a.state == "在做":
+    step.setdefault("start", day); step.pop("end", None)
+elif a.state == "做完":
+    # 没记过开始就不编开始
+    step["end"] = day
+    if step.get("start") and step["start"][:10] > day: die(f"完成 {day} 早于开始 {step['start']}")
+elif a.state == "没开始":
+    step.pop("start", None); step.pop("end", None)
+else: step.pop("end", None)
+flow["updated"] = f"{now:%Y-%m-%d %H:%M}"
+if all(s["state"] in F.FINISHED for s in flow["steps"]): print("这张图全做完了，可以把 status 改成“完成”", file=sys.stderr)
+err, _ = F.check(flow, cards)
+if err: die("改完以后校验不过：\n  " + "\n  ".join(err))
+after = F.dump(flow)
+if "\r\n" in before: after = after.replace("\n", "\r\n")
+
+card = cards[flow["project"]]
+old_card = F.read_raw(card)
+verb = {"做完": "做完", "在做": "开工", "没开始": "退回没开始", "不做了": "不做了"}[a.state]
+line = f"- {day} {flow['title']}第 {a.step} 步“{step['title']}”{verb}：{text}"
+new_card = F.add_progress(old_card, line)
+if F.front(old_card, "updated"): new_card = re.sub(r"^(updated: )[^\r\n]*", lambda k: k[1] + flow["updated"], new_card, count=1, flags=re.M)
+
+if a.dry_run:
+    print(f"{a.flow}.json：{a.step} 号 {old} → {a.state}"); print(f"{os.path.basename(card)}：+ {line}"); sys.exit(0)
+# 算的这会儿别人改过就不写
+for p, s in ((path, before), (card, old_card)):
+    if F.read_raw(p) != s: die(f"{os.path.basename(p)} 刚被别人改过，重跑一次")
+F.write_atomic(path, after)
+try: F.write_atomic(card, new_card)
+except BaseException:
+    F.write_atomic(path, before); raise
+print(f"{a.flow}：{a.step} 号“{step['title']}” {old} → {a.state}；已记进 {os.path.basename(card)}")

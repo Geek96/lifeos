@@ -45,6 +45,14 @@ final class PhoneModel {
     var boardDrafts: [BoardDraft] = []
     /// 看板的版本栏（`派活/版本/*.md`，只读）
     var boardVersions: [AppVersionCard] = []
+    /// 看板 v2（0.5.0）：推进图、草案和长文、用量、训练日子（训练不看健康插件开没开）
+    var boardFlows: [BoardFlow] = []
+    var boardArticles: [BoardArticle] = []
+    var boardUsage = BoardUsage.Loaded.missing
+    var boardWorkouts: [Date] = []
+    var boardFocus: [FocusSession] = []
+    /// 看板按哪个时区看日期（`派活/看板.json`，没有就是设备时区）；只管看板，日历、提醒还是设备时区
+    var boardClock = BoardClock(calendar: .current)
     var lastLoad: Date?
     var clock = Date()
     /// 事项的定时提醒（v0.4.0）：每次重新读取后重排本地通知
@@ -133,6 +141,14 @@ final class PhoneModel {
         return nil
     }
 
+
+    /// 看板四页要的数据
+    var boardData: BoardData {
+        BoardData(projects: boardProjects, decisions: boardDecisions, flows: boardFlows, articles: boardArticles, versions: boardVersions,
+                  usage: boardUsage, focus: boardFocus, workouts: boardWorkouts, visionOrder: vision.visions.map(\.title),
+                  vault: vaultRoot, now: clock, clock: boardClock)
+    }
+
     // MARK: - 载入
 
     func reload() {
@@ -150,10 +166,20 @@ final class PhoneModel {
         rests = focusAll.filter { $0.kind == .rest }
         cards = config.plugins.cards ? CardsStore(vault: root).load(calendar: calendar) : .empty
         dispatch = DispatchStore(vault: root).load(calendar: calendar)
-        boardProjects = BoardStore(vault: root).loadProjects()
-        boardDecisions = BoardStore(vault: root).loadDecisions(calendar: calendar)
-        boardDrafts = BoardStore(vault: root).loadDrafts()
-        boardVersions = BoardStore(vault: root).loadVersions()
+        let board = BoardStore(vault: root)
+        boardClock = board.loadClock(device: calendar)
+        let zoned = boardClock.calendar
+        boardProjects = board.loadProjects()
+        boardDecisions = board.loadDecisions(calendar: zoned)
+        boardVersions = board.loadVersions()
+        boardFlows = board.loadFlows(calendar: zoned)
+        boardArticles = board.loadArticles()
+        boardDrafts = boardArticles.filter { $0.source == .draft }.map(\.doc)
+        boardUsage = board.loadUsage(fallback: zoned.timeZone)
+        // 健康记录里写的也是用户当地的钟点；时区和设备一样时直接用已经读好的
+        let same = zoned.timeZone == calendar.timeZone
+        boardWorkouts = (same && config.plugins.health ? health.sessions : HealthStore(vault: root).loadSessions(calendar: zoned)).map(\.date)
+        boardFocus = same ? focus : FocusStore(vault: root).load(calendar: zoned)
         finals = config.courseos.resolvedSemesterURL(vault: root).map { FinalsProgress.load(semester: $0) } ?? []
         focusCategories = FocusCategories.load(vault: root)
         if let semesterURL = config.courseos.resolvedSemesterURL(vault: root) {

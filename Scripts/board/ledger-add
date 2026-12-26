@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""手记账追加一行（Tripo 花了几点、Flow 提交几次……），写到 <vault>/派活/数据/资源账.csv。
+用法：ledger-add --vault <vault> Tripo 240 --project d20 --balance 2490
+     ledger-add --vault <vault> Flow 40 --project 山石录 --warning      （弹过“异常活动”之类的警告）
+不写 --date 就是今天，按 派活/看板.json 的时区。记完跑一次 usage.py，App 才看得到。"""
+import argparse, csv, io, math, os, sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import flowlib as F
+
+HEAD = ["日期", "资源", "数量", "余额", "项目", "警告"]
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("resource"); ap.add_argument("amount", type=float, nargs="?"); ap.add_argument("--vault", required=True)
+ap.add_argument("--project", default=""); ap.add_argument("--balance", type=float); ap.add_argument("--date"); ap.add_argument("--warning", action="store_true")
+a = ap.parse_args()
+vault = os.path.expanduser(a.vault)
+day = a.date or f"{datetime.now(ZoneInfo(F.board_timezone(vault))):%Y-%m-%d}"
+if not F.parse_date(day): sys.exit("日期要写成 2026-12-26")
+if a.amount is None and a.balance is None: sys.exit("数量和余额至少写一个")
+if any(v is not None and (not math.isfinite(v) or v < 0) for v in (a.amount, a.balance)): sys.exit("数量、余额不能是负数")
+path = os.path.join(vault, "派活", "数据", "资源账.csv")
+old = open(path, encoding="utf-8", newline="").read() if os.path.exists(path) else ",".join(HEAD) + "\n"
+if old and not old.endswith("\n"): old += "\n"
+num = lambda v: "" if v is None else f"{v:g}" if abs(v) < 1e5 else str(v)
+buf = io.StringIO(); csv.writer(buf, lineterminator="\n").writerow([day, a.resource, num(a.amount), num(a.balance), a.project, "有" if a.warning else ""])
+F.write_atomic(path, old + buf.getvalue()); print("记好：" + buf.getvalue().strip())

@@ -130,7 +130,16 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   `approve`（`## 批准` 追加 `- [x] 原文`，已勾过不重复）、`setState`、`setKeep`（“留着”，`keep: true` / 删掉这一行）。
   界面 `LifeOSPhone/PhoneDispatchView.swift`：列表分组（已收 / 已取消折叠）、新建 sheet（项目 → 一句话 → 紧急 → 预算 → 派）、详情（指令、回复、需要你批的批准按钮、
   报告用 `MarkdownBlocks` 渲染、照这个继续 / 回复… / 分享全文 / 留着 / 已收 / 取消）。没有未读红点、逾期红字。归档由 runner 做，文件没了列表里自然消失。
-  调试：`-debugTab 4 -executeSegment 看板`（看板再加 `-debugBoardOpen draft:<文件名>|project:<标题>|version:<App 名>` 直接打开、`-debugBoardScroll drafts|versions` 滚到那一节），再点底部“旧派活与报告”（`-debugDispatch` 只在旧派活列表自己是根视图时有用，现在推进来后不再生效）。
+  调试：`-debugTab 4 -executeSegment 看板`（看板的调试参数见“看板 v2”），再点底部“旧派活与报告”（`-debugDispatch` 只在旧派活列表自己是根视图时有用，现在推进来后不再生效）。
+- **看板 v2**（2026-12-26，0.5.0；下面 12-17 到 12-20 的几条讲的解析照旧，界面以这条为准）：两端都是 首页 / 推进图 / 阅读 / 数据 四页，**数据格式和脚本见 `docs/board-v2-格式.md`**。
+  - 页面全在 `LifeOS/UI/Shared/Board*.swift`，两端共用，只拿 `BoardData`（两端 Model 的 `boardData`），不依赖 AppModel / PhoneModel；点了去哪用环境里的 `openBoard`（`BoardDestination`）。手机 `PhoneBoardView` 只管导航栈，电脑 `BoardViews.swift` 只管外框、返回、截图。
+  - 解析和计算在 LifeOSCore：`BoardHome.swift`（待办〔标记〕、进展、首页怎么分）、`BoardFlow.swift`（推进图解析、`FlowAnalysis` 算能不能开工 / 关键路径 / 可选 / 圈，`FlowLayout` 排版）、`BoardReading.swift`（草案 + 长文、几分钟、“读过”、本地图片）、`BoardUsage.swift`（用量.json、本周对上周）。测试 `BoardV2Tests.swift`。
+  - 首页的规矩：待办一条都不丢（放不下的进“其余”）；没标记过时限时不说“没有”；坏的推进图只提示不崩、写得不对的步骤不算“能开工”；没数据写“没记”，不画 0；每张图写数据到什么时候。
+  - **时区**：看板的日期都按 `派活/看板.json` 的时区（`LifeOSCore/BoardClock.swift`，没有就用设备的），不按设备。看板页面里写日期一律用 `BoardFmt.…(…, calendar)`（`BoardData.calendar` 或环境里的 `boardCalendar`），**不要用 `Fmt` 的日期函数**（它按设备时区）；用量相关的用 `BoardUsage.calendar`。日历、提醒照旧按设备时区。
+  - “读过”只存本机 UserDefaults `boardReadingMarks`（id → 内容指纹），不写 vault。看板别的都只读。
+  - 决策卡并进“等你一句话”，版本卡进项目详情（`AppVersionCard.project(in:)`），按愿景分组在“所有项目”里。
+  - 图形颜色用 `BoardColor`（橙 = 你、蓝 = 后台、绿 = 做完 / 去过），改色先跑 dataviz 的 `validate_palette.js`；文字用 `Theme` 里深一档的，次要小字用 `Theme.quiet`（≥ 4.5:1），不用系统 `.secondary`。状态都另有图标或文字，不靠颜色单独表意。
+  - 调试：`-debugBoardTab 首页|推进图|阅读|数据`、`-boardFlowMode time`、`-debugBoardExpand 1`（展开“其余”），手机 `-debugBoardScroll <点数>`，电脑 `-debugBoardSnapshot <目录>`（加 `-debugBoardDark 1`、`-debugBoardWidth`），`-debugBoardOpen` 的写法见 `BoardDestination.init(debugArgument:)`。
 - **看板**（2026-12-17，替代执行 Tab 的“派活”段；`ExecuteSegment.board`，分段 专注 / 看板）：界面 `LifeOSPhone/PhoneBoardView.swift`，
   上面“要你决定”（`state: 等你` 的决策卡，按 effort ⚡ → ✍️ → 🧠、再按 created 排，标题旁数量）、下面“项目”（按 等你 / 卡住 / 进行中 / 暂停 / 完成，
   同状态按 `order` 再按标题；完成折叠成“已完成 N 个”）、“草案”、“版本”（见下）、底部小链接“旧派活与报告”推进原来的 `PhoneDispatchView(embedded: true)`。下拉刷新和每次出现都重读。

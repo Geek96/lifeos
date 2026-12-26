@@ -45,35 +45,18 @@ struct DraftStatusTag: View {
 
 enum DraftFmt {
     /// 修改时间：今年的不写年份
-    static func modified(_ d: Date, now: Date = Date()) -> String {
-        let cal = Calendar.current
+    static func modified(_ d: Date, now: Date = Date(), calendar cal: Calendar) -> String {
         return cal.component(.year, from: d) == cal.component(.year, from: now)
-            ? Fmt.string(d, "M月d日 H:mm") : Fmt.string(d, "yyyy年M月d日")
-    }
-}
-
-/// 草案列表的一行：标题、状态标签、修改时间
-struct DraftRow: View {
-    let draft: BoardDraft
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
-            Image(systemName: "doc.richtext").foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(draft.title).font(.headline).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: Theme.Space.s) {
-                    DraftStatusTag(status: draft.status)
-                    Text("改于 \(DraftFmt.modified(draft.modified))").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
+            ? BoardFmt.string(d, "M月d日 H:mm", cal) : BoardFmt.string(d, "yyyy年M月d日", cal)
     }
 }
 
 /// 草案全文：标题 + 状态 + 修改时间 + 正文（标题放大、表格、列表；正文里 `[…](派活/草案/…)` 的链接能点）
 struct DraftReaderContent: View {
     let draft: BoardDraft
+    /// 在 `派活/` 的哪个文件夹（草案 / 长文 / 资料），只用来显示
+    var folder = "草案"
+    @Environment(\.boardCalendar) private var calendar
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -81,10 +64,10 @@ struct DraftReaderContent: View {
                 Text(draft.title).font(.title.bold()).textSelection(.enabled)
                 HStack(spacing: Theme.Space.s) {
                     DraftStatusTag(status: draft.status)
-                    Text("改于 \(DraftFmt.modified(draft.modified)) · 派活/草案/\(draft.fileURL.lastPathComponent)")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text("改于 \(DraftFmt.modified(draft.modified, calendar: calendar)) · 派活/\(folder)/\(draft.fileURL.lastPathComponent)")
+                        .font(.caption).foregroundStyle(Theme.quiet)
                 }
-                Text("只读。要改在对话里告诉总管。").font(.caption).foregroundStyle(.secondary)
+                Text("只读。要改在对话里告诉总管。").font(.caption).foregroundStyle(Theme.quiet)
             }
             Divider()
             MarkdownBlocks(text: draft.body, largeHeadings: true)
@@ -122,12 +105,12 @@ struct VersionCardSummary: View {
                         .foregroundStyle(Theme.blue)
                 }
                 if !card.displayDate.isEmpty {
-                    Text(card.displayDate).font(.caption).foregroundStyle(.secondary)
+                    Text(card.displayDate).font(.caption).foregroundStyle(Theme.quiet)
                 }
             }
             let top = card.topUpdates(3)
             if top.isEmpty {
-                if !card.summary.isEmpty { Text(card.summary).font(.subheadline).foregroundStyle(.secondary) }
+                if !card.summary.isEmpty { Text(card.summary).font(.subheadline).foregroundStyle(Theme.quiet) }
             } else {
                 ForEach(Array(top.enumerated()), id: \.offset) { _, item in
                     // 更新条目里可能有 **加粗**、`代码`、链接，按行内 Markdown 显示
@@ -153,17 +136,17 @@ struct VersionDetailContent: View {
                         Text(card.versionLabel).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.blue)
                     }
                 }
-                if !card.summary.isEmpty { Text(card.summary).foregroundStyle(.secondary) }
+                if !card.summary.isEmpty { Text(card.summary).foregroundStyle(Theme.quiet) }
                 let meta = [card.platforms, card.repo,
                             card.installedMac.isEmpty ? "" : "Mac 装的 \(card.installedMac)",
                             card.installedPhone.isEmpty ? "" : "手机装的 \(card.installedPhone)",
                             card.updated.isEmpty ? "" : "卡片更新 \(card.updated)"].filter { !$0.isEmpty }
-                if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+                if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.quiet) }
                 VersionOutdatedHints(card: card)
             }
             Divider()
             if card.body.isEmpty {
-                Text("还没有版本记录").foregroundStyle(.secondary)
+                Text("还没有版本记录").foregroundStyle(Theme.quiet)
             } else {
                 MarkdownBlocks(text: card.body, largeHeadings: true)
             }

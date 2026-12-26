@@ -78,16 +78,29 @@ public enum DraftLinks {
     public static let prefix = "派活/草案/"
     /// 参考资料（2026-12-20）：可以有子文件夹
     public static let referencePrefix = "派活/资料/"
+    /// 长文（v0.5.0）：和草案一样，一层，不认子文件夹
+    public static let articlePrefix = "派活/长文/"
     public static let scheme = "lifeos-draft"
 
     /// 点开某份草案用的链接（`lifeos-draft://open?name=…`）
-    public static func url(for name: String) -> URL? {
+    public static func url(for name: String) -> URL? { url(name, key: "name") }
+
+    /// 点开某篇长文用的链接（`lifeos-draft://open?article=…`）
+    public static func url(forArticle name: String) -> URL? { url(name, key: "article") }
+
+    /// 从链接里取回长文名；不是长文链接返回 nil
+    public static func articleName(from url: URL) -> String? {
+        guard url.scheme == scheme, let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        return c.queryItems?.first(where: { $0.name == "article" })?.value
+    }
+
+    private static func url(_ name: String, key: String) -> URL? {
         var c = URLComponents()
         c.scheme = scheme
         c.host = "open"
         // 只留字母数字不编码：括号、空格都编掉，放进 Markdown 链接 `(…)` 里不会断
         guard let encoded = name.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")) else { return nil }
-        c.percentEncodedQuery = "name=" + encoded
+        c.percentEncodedQuery = key + "=" + encoded
         return c.url
     }
 
@@ -151,7 +164,12 @@ public enum DraftLinks {
 
     /// 链接目标 → 草案名：`派活/草案/名字(.md)`、`<派活/草案/名字.md>`、百分号编码过的都认；
     /// 不在 `派活/草案/` 下面、或在它的子文件夹里的返回 nil
-    public static func draftName(fromTarget raw: String) -> String? {
+    public static func draftName(fromTarget raw: String) -> String? { fileName(fromTarget: raw, under: prefix) }
+
+    /// 链接目标 → 长文名，规则同草案
+    public static func articleName(fromTarget raw: String) -> String? { fileName(fromTarget: raw, under: articlePrefix) }
+
+    private static func fileName(fromTarget raw: String, under prefix: String) -> String? {
         let t = cleanTarget(raw)
         guard t.hasPrefix(prefix) else { return nil }
         var name = String(t.dropFirst(prefix.count))
@@ -245,6 +263,7 @@ public enum DraftLinks {
     /// 一个链接目标在 App 里打开用的 URL：草案 → `?name=`，资料 → `?path=`；都不是返回 nil
     static func appURL(forTarget raw: String) -> URL? {
         if let name = draftName(fromTarget: raw) { return url(for: name) }
+        if let name = articleName(fromTarget: raw) { return url(forArticle: name) }
         if let path = referencePath(fromTarget: raw) { return url(forReference: path) }
         return nil
     }
