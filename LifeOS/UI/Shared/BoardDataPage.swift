@@ -13,21 +13,37 @@ struct BoardDataPage: View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
             if let p = data.clock.problem { BoardNotice(text: p, icon: "exclamationmark.triangle", tint: Theme.orange) }
             if let z = zoneText { Text(z).font(.boardSmall).foregroundStyle(Theme.quiet).padding(.horizontal, Theme.Space.xs) }
+            // 先看 Claude 用量和自己（用户 2026-12-27 定）；以后可能换掉、停用的工具和项目统计收在下面
             if width > 860 {
                 HStack(alignment: .top, spacing: Theme.Space.xl) {
                     VStack(alignment: .leading, spacing: Theme.Space.xl) { usageMissing; claude; projects }
-                    VStack(alignment: .leading, spacing: Theme.Space.xl) { quota; gemini; ledger }
-                    VStack(alignment: .leading, spacing: Theme.Space.xl) { cities; focus; workouts }
+                    VStack(alignment: .leading, spacing: Theme.Space.xl) { quota; focus; workouts }
+                }
+                if usage != nil {
+                    BoardFold(othersTitle, open: UserDefaults.standard.bool(forKey: "debugBoardExpand")) {
+                        HStack(alignment: .top, spacing: Theme.Space.xl) {
+                            VStack(alignment: .leading, spacing: Theme.Space.xl) { gemini; ledger }
+                            VStack(alignment: .leading, spacing: Theme.Space.xl) { cities }
+                        }
+                    }
                 }
             } else {
-                VStack(alignment: .leading, spacing: Theme.Space.xl) { usageMissing; claude; projects; quota; gemini; ledger; cities; focus; workouts }
+                VStack(alignment: .leading, spacing: Theme.Space.xl) {
+                    usageMissing; claude; quota; projects; focus; workouts
+                    if usage != nil { BoardFold(othersTitle, open: UserDefaults.standard.bool(forKey: "debugBoardExpand")) { VStack(alignment: .leading, spacing: Theme.Space.xl) { gemini; ledger; cities } } }
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     private var usage: BoardUsage? { data.usage.value }
+
+    /// 收起来也要看得到有没有要当心的
+    private var othersTitle: String {
+        let n = usage?.ledgerSummaries(now: data.now).reduce(0) { $0 + $1.warnings } ?? 0
+        return "工具和项目：Gemini、Tripo、Flow、山石录" + (n > 0 ? "（\(n) 条要当心）" : "")
+    }
 
     /// 日期按哪里的时间：和设备不一样，或者用量和看板分天的时区不一样时才写
     private var zoneText: String? {
