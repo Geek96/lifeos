@@ -21,9 +21,19 @@ public struct VaultStore: Sendable {
 
     // MARK: - 事项
 
+    /// 读所有事项。重复事项的 Syncthing 冲突副本如果只差 `exceptions`，并进正本一起显示（见 `RecurrenceEdits.swift`）；
+    /// 差别不止这些的副本照旧单独列出来，不藏。
     public func loadItems(calendar: Calendar = .current) -> [LifeItem] {
-        markdownFiles(in: itemsDir).compactMap { url in
-            (try? String(contentsOf: url, encoding: .utf8)).flatMap { LifeItem.parse(text: $0, fileURL: url, calendar: calendar) }
+        var texts: [URL: String] = [:]
+        let files = markdownFiles(in: itemsDir)
+        for url in files { texts[url] = try? String(contentsOf: url, encoding: .utf8) }
+        let merges = Self.mergeConflicts(texts, calendar: calendar)
+        let hidden = Set(merges.values.flatMap { Array($0.absorbed.keys) + $0.kept })
+        return files.compactMap { url in
+            guard !hidden.contains(url), let text = merges[url]?.text ?? texts[url] else { return nil }
+            var item = LifeItem.parse(text: text, fileURL: url, calendar: calendar)
+            item?.unmergedCopies = merges[url]?.kept ?? []
+            return item
         }
     }
 
@@ -67,29 +77,6 @@ public struct VaultStore: Sendable {
             changes.append(("end", DateText.format(newEnd, withTime: item.kind == .event && item.startHasTime, calendar: calendar)))
         }
         try updateItem(at: item.fileURL, set: changes)
-    }
-
-    /// 只改重复事项里的某一次：写入（或替换）`exceptions` 里这一天的那条；传 nil 或空改动 = 删掉这条（恢复原样）。
-    /// 重复规则和其他字段不动；同一天原有的多条一并换掉。
-    public func setException(_ exception: RecurrenceException?, forSeriesDate date: Date, of item: LifeItem,
-                             calendar: Calendar = .current) throws {
-        let text = try String(contentsOf: item.fileURL, encoding: .utf8)
-        let day = calendar.startOfDay(for: date)
-        let withTime = item.startHasTime && item.kind != .window
-        // 现有的条目按原样（字符串）保留，只换这一天的
-        var raw = Frontmatter.list(text, key: "exceptions")
-        raw.removeAll { $0["date"].flatMap { DateText.parse($0, calendar: calendar) }.map(calendar.startOfDay) == day }
-        var items: [[(String, String)]] = raw.map { dict in
-            let order = ["date", "skip", "start", "end", "title", "location", "note"]
-            return order.compactMap { k in dict[k].map { (k, $0) } }
-                + dict.keys.filter { !order.contains($0) }.sorted().map { ($0, dict[$0]!) }
-        }
-        if var e = exception, !e.isEmpty {
-            e.date = day
-            items.append(e.fields(withTime: withTime, calendar: calendar))
-        }
-        items.sort { ($0.first?.1 ?? "") < ($1.first?.1 ?? "") }
-        try Frontmatter.setList(text, key: "exceptions", items: items).write(to: item.fileURL, atomically: true, encoding: .utf8)
     }
 
     static func hoursText(_ h: Double) -> String {

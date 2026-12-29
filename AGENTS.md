@@ -31,15 +31,16 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   `focus` 里用 `>` 分隔也认。手机专注选择器“今天的事项”由 `FocusItemChoice.build` 生成（按（标题，记成的文字）去重）：有 `focus` 的显示标题、下面小字是分类
   （分类表里没有这条路径时照样记，小字标“分类表里没有”，`FocusCategories.contains(path:)`），选中后“做什么”写分类路径；没有的照旧写标题。电脑检查器显示“专注分类：…”。
   `FocusCategories.classify` 在旧名字对照之后，多认和第一层同名的单段文字（没孩子的第一层，如“杂事”）。
-- **重复事项的单独一次**：事项 frontmatter 的 `exceptions` 块状列表（`Frontmatter.list` / `setList` 读写，
+- **重复事项的单独一次**：事项 frontmatter 的 `exceptions` 块状列表（`Frontmatter.list` / `editList` 读写，只动改到的那条；格式、取舍、边界见 `docs/重复事项-单独一次.md`，
   其他字段仍是单行 `key: value`；`Frontmatter.update` 删改块状字段时连缩进行一起处理）。每条 `date` = 原本那一次的日期，
   `skip: true` 取消；`start` / `end` 挪时间（可跨天；只写 `start` 按原时长平移，`start` 只写日期沿用原时刻）；`title` / `location` / `note` 只改这次。
   `LifeItem.exceptions`（`RecurrenceException`）→ `Recurrence.occurrences` 展开时套用：挪进区间的那次即使原日期在区间外也出现；
   `Occurrence.seriesStart` 是原本的开始、`adjusted` 标记改过、`note` 是这次的备注、`adjustedSummary` 给界面用的文字；
   id 仍按原日期（`路径@YYYY-MM-DD`），挪了也能保持选中。没有 `exceptions` 的文件行为不变，不重复的事项忽略它。
-  电脑版检查器“这一次”：只改这一次…（`OccurrenceEditorSheet`）/ 取消这一次 / 恢复成原样，经 `VaultStore.setException` 写回；
-  拖动已调整过的那一次只改它自己，拖动其他的仍是整个系列。界面用 `Occurrence.adjustedSystemImage` 图标 + 文字标出（不只靠颜色）。
-  手机版只显示。注意：改系列的 start（编辑或拖动整个系列）不会跟着改 `exceptions` 的 date，挪了日期后旧例外可能对不上。
+  电脑版编辑（按钮、双击）、删除、拖动重复事项都先问“只这一次 / 整个系列”（`AppModel.scopeRequest` → `RepeatScopeDialog`）；已调整过的那一次拖动只改它自己、不问。
+  “只这一次”经 `VaultStore.setException`，“整个系列”经 `updateSeries` / `moveSeries`（例外的 date 跟着系列挪，对不上的留着并提示）。
+  检查器“单独改过的 N 次”（`SeriesAdjustmentList`）能逐条恢复，取消了的也在里面。界面用 `Occurrence.adjustedSystemImage` 图标 + 文字标出（不只靠颜色）。
+  只差 `exceptions` 的 Syncthing 冲突副本在 `loadItems` 里并进正本；每条都并完的，写的时候移到废纸篓，没并完的留着并提示（`LifeItem.unmergedCopies`）。撤销都走 `VaultUndo`。编辑表单保存用 `ItemDraft.changes`，只写改过的字段。手机版只显示。
 - `templates/vault/` 是新 vault 的模板（RULES.md 第 18 版：比 vault 第 17 版多了事项的 `remind`、`focus`，模板去掉了个人内容；入口文件、收件箱、lifeos.json 示例）。
 
 ## 插件

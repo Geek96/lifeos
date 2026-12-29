@@ -7,22 +7,12 @@ struct ItemEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: AppModel.EditorRequest
 
-    @State private var kind: LifeItem.Kind = .event
-    @State private var title = ""
-    @State private var start = Date()
-    @State private var end = Date()
-    @State private var hasTime = true
-    @State private var location = ""
-    @State private var repeatChoice = RepeatChoice.none
-    @State private var weekdays: Set<Int> = []
-    @State private var hasUntil = false
-    @State private var until = Date()
-    @State private var estimate = 1.0
-    @State private var remindDays = 3
+    @State private var draft: ItemDraft
 
-    enum RepeatChoice: String, CaseIterable, Identifiable {
-        case none = "不重复", daily = "每天", weekly = "每周", monthly = "每月", yearly = "每年"
-        var id: String { rawValue }
+    /// 内容在第一次画之前就备好：等 onAppear 再填的话，日期选择器会停在默认的“现在”
+    init(request: AppModel.EditorRequest, calendar: Calendar) {
+        self.request = request
+        _draft = State(initialValue: Self.load(request, calendar))
     }
 
     private var isEditing: Bool { request.item != nil }
@@ -30,49 +20,49 @@ struct ItemEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
-                Picker("类型", selection: $kind) {
+                Picker("类型", selection: $draft.kind) {
                     ForEach(LifeItem.Kind.allCases, id: \.self) { k in Label(k.label, systemImage: k.systemImage).tag(k) }
                 }
                 .pickerStyle(.segmented)
                 Text(kindHint).font(.caption).foregroundStyle(.secondary)
 
-                TextField("标题", text: $title, prompt: Text("比如：看牙、续签 I-20、买菜"))
+                TextField("标题", text: $draft.title, prompt: Text("比如：看牙、续签 I-20、买菜"))
 
-                switch kind {
+                switch draft.kind {
                 case .event:
-                    Toggle("全天", isOn: Binding(get: { !hasTime }, set: { hasTime = !$0 }))
-                    DatePicker("开始", selection: $start, displayedComponents: hasTime ? [.date, .hourAndMinute] : [.date])
-                    if hasTime {
-                        DatePicker("结束", selection: $end, in: start..., displayedComponents: [.date, .hourAndMinute])
+                    Toggle("全天", isOn: Binding(get: { !draft.hasTime }, set: { draft.hasTime = !$0 }))
+                    DatePicker("开始", selection: startBinding, displayedComponents: draft.hasTime ? [.date, .hourAndMinute] : [.date])
+                    if draft.hasTime {
+                        DatePicker("结束", selection: $draft.end, in: draft.start..., displayedComponents: [.date, .hourAndMinute])
                     }
                 case .deadline:
-                    Toggle("有具体时刻", isOn: $hasTime)
-                    DatePicker("截止", selection: $start, displayedComponents: hasTime ? [.date, .hourAndMinute] : [.date])
-                    Stepper("提前 \(remindDays) 天提醒", value: $remindDays, in: 0...30)
+                    Toggle("有具体时刻", isOn: $draft.hasTime)
+                    DatePicker("截止", selection: startBinding, displayedComponents: draft.hasTime ? [.date, .hourAndMinute] : [.date])
+                    Stepper("提前 \(draft.remindDays) 天提醒", value: $draft.remindDays, in: 0...30)
                 case .window:
-                    DatePicker("从", selection: $start, displayedComponents: [.date])
-                    DatePicker("到", selection: $end, in: start..., displayedComponents: [.date])
-                    Stepper("大概要 \(Fmt.hours(estimate))", value: $estimate, in: 0.5...12, step: 0.5)
+                    DatePicker("从", selection: startBinding, displayedComponents: [.date])
+                    DatePicker("到", selection: $draft.end, in: draft.start..., displayedComponents: [.date])
+                    Stepper("大概要 \(Fmt.hours(draft.estimate))", value: $draft.estimate, in: 0.5...12, step: 0.5)
                 }
 
-                TextField("地点", text: $location, prompt: Text("可选"))
+                TextField("地点", text: $draft.location, prompt: Text("可选"))
 
-                Picker("重复", selection: $repeatChoice) {
-                    ForEach(RepeatChoice.allCases) { Text($0.rawValue).tag($0) }
+                Picker("重复", selection: $draft.repeats) {
+                    ForEach(ItemDraft.Repeat.allCases) { Text($0.rawValue).tag($0) }
                 }
-                if repeatChoice == .weekly {
+                if draft.repeats == .weekly {
                     HStack {
                         ForEach([2, 3, 4, 5, 6, 7, 1], id: \.self) { d in
                             Toggle(["", "日", "一", "二", "三", "四", "五", "六"][d], isOn: Binding(
-                                get: { weekdays.contains(d) },
-                                set: { if $0 { weekdays.insert(d) } else { weekdays.remove(d) } }))
+                                get: { draft.weekdays.contains(d) },
+                                set: { if $0 { draft.weekdays.insert(d) } else { draft.weekdays.remove(d) } }))
                             .toggleStyle(.button)
                         }
                     }
                 }
-                if repeatChoice != .none {
-                    Toggle("重复到", isOn: $hasUntil)
-                    if hasUntil { DatePicker("截止日期", selection: $until, displayedComponents: [.date]) }
+                if draft.repeats != .none {
+                    Toggle("重复到", isOn: $draft.hasUntil)
+                    if draft.hasUntil { DatePicker("截止日期", selection: $draft.until, displayedComponents: [.date]) }
                 }
             }
             .formStyle(.grouped)
@@ -87,104 +77,71 @@ struct ItemEditorSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button(isEditing ? "保存" : "放进日历") { save() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(draft.title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding()
         }
         .frame(width: 460)
-        .onAppear(perform: load)
-        .onChange(of: start) { old, new in
-            // 改开始时间时保持时长
-            if kind == .event { end = end.addingTimeInterval(new.timeIntervalSince(old)) }
-            if end < new { end = new }
-        }
     }
 
     private var kindHint: String {
-        switch kind {
+        switch draft.kind {
         case .event: return "约定：有具体时间要去的事。"
         case .deadline: return "期限：过了会出事的日子（续签、交税、退租）。"
         case .window: return "时间窗：这段时间内找空做就行，不催。"
         }
     }
 
-    private func load() {
-        let cal = model.calendar
-        if let item = request.item {
-            kind = item.kind
-            title = item.title
-            start = item.start
-            end = item.end ?? item.start.addingTimeInterval(3600)
-            hasTime = item.startHasTime
-            location = item.location
-            remindDays = item.remindDays
-            estimate = item.estimateHours ?? 1
-            if let until = item.repeatUntil { hasUntil = true; self.until = until }
-            switch item.repeatRule {
-            case .none: repeatChoice = .none
-            case .daily: repeatChoice = .daily
-            case .weekly(let d): repeatChoice = .weekly; weekdays = d
-            case .monthly: repeatChoice = .monthly
-            case .yearly: repeatChoice = .yearly
-            }
-        } else {
-            kind = request.kind
-            title = request.title
-            start = request.start
-            hasTime = kind != .window
-            end = kind == .window ? (cal.date(byAdding: .day, value: 6, to: start) ?? start) : start.addingTimeInterval(3600)
-        }
-        until = hasUntil ? until : (cal.date(byAdding: .month, value: 3, to: start) ?? start)
+    /// 用户改开始时保持时长。只在用户改的时候动：放在 onChange 里会把载入时的赋值也算进去，结束时间就乱了
+    private var startBinding: Binding<Date> {
+        Binding(get: { draft.start }, set: { new in
+            if draft.kind == .event { draft.end = draft.end.addingTimeInterval(new.timeIntervalSince(draft.start)) }
+            if draft.end < new { draft.end = new }
+            draft.start = new
+        })
     }
 
-    private var repeatRule: RepeatRule? {
-        switch repeatChoice {
-        case .none: return nil
-        case .daily: return .daily
-        case .weekly: return .weekly(weekdays.isEmpty ? [model.calendar.component(.weekday, from: start)] : weekdays)
-        case .monthly: return .monthly(model.calendar.component(.day, from: start))
-        case .yearly: return .yearly
+    private static func load(_ request: AppModel.EditorRequest, _ cal: Calendar) -> ItemDraft {
+        var draft = ItemDraft()
+        if let item = request.item {
+            draft = ItemDraft(item: item, calendar: cal)
+        } else {
+            draft.kind = request.kind
+            draft.title = request.title
+            draft.start = request.start
+            draft.hasTime = draft.kind != .window
+            draft.end = draft.kind == .window ? (cal.date(byAdding: .day, value: 6, to: draft.start) ?? draft.start) : draft.start.addingTimeInterval(3600)
+        }
+        draft.until = draft.hasUntil ? draft.until : (cal.date(byAdding: .month, value: 3, to: draft.start) ?? draft.start)
+        return draft
+    }
+
+    private func create(_ cal: Calendar) {
+        let kind = draft.kind, t = draft.title
+        let timed = kind != .window && draft.hasTime
+        let s = timed ? draft.start : cal.startOfDay(for: draft.start)
+        let e: Date? = kind == .event ? (timed ? draft.end : nil) : kind == .window ? cal.startOfDay(for: draft.end) : nil
+        let rule = draft.repeatRule(calendar: cal)
+        model.create(kind: kind, title: t, start: s, end: e, hasTime: timed, location: draft.location,
+                     repeatRule: rule, estimate: kind == .window ? draft.estimate : nil)
+        // 新建后补上不在 createItem 参数里的字段
+        var extra: [(String, String?)] = []
+        if kind == .deadline && draft.remindDays != 3 { extra.append(("remind_days", "\(draft.remindDays)")) }
+        if rule != nil && draft.hasUntil { extra.append(("repeat_until", DateText.format(draft.until, withTime: false, calendar: cal))) }
+        if !extra.isEmpty, let created = model.items.first(where: { $0.title == t && $0.start == s }) {
+            try? model.store?.updateItem(at: created.fileURL, set: extra)
+            model.reload()
         }
     }
 
     private func save() {
         let cal = model.calendar
-        let t = title.trimmingCharacters(in: .whitespaces)
-        let timed = kind == .window ? false : hasTime
-        let s = timed ? start : cal.startOfDay(for: start)
-        let e: Date? = {
-            switch kind {
-            case .event: return timed ? end : nil
-            case .window: return cal.startOfDay(for: end)
-            case .deadline: return nil
-            }
-        }()
+        draft.title = draft.title.trimmingCharacters(in: .whitespaces)
         if let item = request.item {
-            var changes: [(String, String?)] = [
-                ("kind", kind.rawValue), ("title", t),
-                ("start", DateText.format(s, withTime: timed, calendar: cal)),
-                ("end", e.map { DateText.format($0, withTime: kind == .event && timed, calendar: cal) }),
-                ("all_day", kind == .event && !timed ? "true" : nil),
-                ("location", location.isEmpty ? nil : location),
-                ("repeat", repeatRule?.text),
-                ("repeat_until", repeatRule != nil && hasUntil ? DateText.format(until, withTime: false, calendar: cal) : nil),
-                ("remind_days", kind == .deadline && remindDays != 3 ? "\(remindDays)" : nil),
-                ("estimate", kind == .window ? Fmt.estimateText(estimate) : nil),
-            ]
-            if kind == .event { changes.append(("done", nil)) }
-            model.update(item, set: changes, message: "已保存：\(t)")
+            let changes = draft.changes(from: item, calendar: cal)
+            if !changes.isEmpty { model.update(item, set: changes, message: "已保存：\(draft.title)") }
         } else {
-            model.create(kind: kind, title: t, start: s, end: e, hasTime: timed, location: location,
-                         repeatRule: repeatRule, estimate: kind == .window ? estimate : nil)
-            // 新建后补上不在 createItem 参数里的字段
-            if (kind == .deadline && remindDays != 3) || (repeatRule != nil && hasUntil),
-               let created = model.items.first(where: { $0.title == t && $0.start == s }) {
-                var extra: [(String, String?)] = []
-                if kind == .deadline && remindDays != 3 { extra.append(("remind_days", "\(remindDays)")) }
-                if repeatRule != nil && hasUntil { extra.append(("repeat_until", DateText.format(until, withTime: false, calendar: cal))) }
-                try? model.store?.updateItem(at: created.fileURL, set: extra)
-                model.reload()
-            }
+            create(cal)
         }
         dismiss()
     }

@@ -71,13 +71,14 @@ struct MainView: View {
                 .animation(.snappy, value: model.feedback.toast?.id)
         }
         .sheet(item: $model.editor) { request in
-            ItemEditorSheet(request: request)
+            ItemEditorSheet(request: request, calendar: model.calendar)
                 .environment(model)
         }
         .sheet(item: $model.onceEditor) { o in
             OccurrenceEditorSheet(occurrence: o)
                 .environment(model)
         }
+        .modifier(RepeatScopeDialog())
         .frame(minWidth: Self.windowMinWidth, minHeight: 760)
     }
 }

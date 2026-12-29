@@ -148,10 +148,8 @@ public enum Recurrence {
             if overlaps(o, range) { result.append(o) }
         }
         // 原本在区间外、挪进区间的那几次
-        for (day, e) in byDay where !e.skip && e.start != nil && !seen.contains(day) {
-            guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: day),
-                  let s = starts(of: item, in: DateInterval(start: day, end: dayEnd), calendar: calendar)
-                    .first(where: { calendar.isDate($0, inSameDayAs: day) }) else { continue }
+        for (day, e) in byDay where !e.skip && (e.start != nil || e.end != nil) && !seen.contains(day) {
+            guard let s = seriesStart(of: item, on: day, calendar: calendar) else { continue }
             let o = occurrence(of: item, at: s, applying: e, calendar: calendar)
             if overlaps(o, range) { result.append(o) }
         }
@@ -160,14 +158,7 @@ public enum Recurrence {
 
     /// 原样的一次（开始于 s）
     static func occurrence(of item: LifeItem, at s: Date, calendar: Calendar) -> Occurrence {
-        let shift = s.timeIntervalSince(item.start)
-        let end: Date? = {
-            switch item.kind {
-            case .event: return s.addingTimeInterval(item.duration)
-            case .window: return item.end.map { $0.addingTimeInterval(shift) } ?? endOfDay(s, calendar)
-            case .deadline: return nil
-            }
-        }()
+        let end = item.kind == .deadline ? nil : end(of: item, at: s, calendar: calendar)
         let style: Occurrence.Style = item.kind == .event ? .event : item.kind == .deadline ? .deadline : .window
         return Occurrence(
             id: item.repeatRule == nil ? item.id : item.id + "@" + DateText.format(s, withTime: false, calendar: calendar),
@@ -182,8 +173,9 @@ public enum Recurrence {
         var o = occurrence(of: item, at: s, calendar: calendar)
         if let newStart = e.start {
             let delta = newStart.timeIntervalSince(o.start)
+            let old = o.start
             o.start = newStart
-            o.end = o.end.map { $0.addingTimeInterval(delta) }
+            o.end = o.end.map { o.allDay ? shiftedByDays($0, from: old, to: newStart, calendar) : $0.addingTimeInterval(delta) }
         }
         if var newEnd = e.end, item.kind != .deadline {
             // 时间窗的结束日按当天结束算（和 LifeItem.parse 一致）
@@ -197,6 +189,31 @@ public enum Recurrence {
         return o
     }
 
+    /// 系列里原本落在某天的那一次的开始；那天没有就是 nil（例外的 `date` 靠它对上）
+    public static func seriesStart(of item: LifeItem, on day: Date, calendar: Calendar = .current) -> Date? {
+        let from = calendar.startOfDay(for: day)
+        guard item.repeatRule != nil, let to = calendar.date(byAdding: .day, value: 1, to: from) else { return nil }
+        return starts(of: item, in: DateInterval(start: from, end: to), calendar: calendar)
+            .first { calendar.isDate($0, inSameDayAs: day) }
+    }
+
+    /// 开始于 s 的这一次什么时候结束。带时刻的按时长；全天和时间窗按天数（跨夏令时不会多出或少掉一天）
+    static func end(of item: LifeItem, at s: Date, calendar: Calendar) -> Date {
+        switch item.kind {
+        case .deadline: return s
+        case .window: return item.end.map { shiftedByDays($0, from: item.start, to: s, calendar) } ?? endOfDay(s, calendar)
+        case .event:
+            guard item.allDay, let e = item.end, e > item.start else { return s.addingTimeInterval(item.duration) }
+            return shiftedByDays(e, from: item.start, to: s, calendar)
+        }
+    }
+
+    /// 开始从 a 挪到 b，结束跟着挪同样的天数，钟点不变
+    static func shiftedByDays(_ end: Date, from a: Date, to b: Date, _ calendar: Calendar) -> Date {
+        let n = calendar.dateComponents([.day], from: calendar.startOfDay(for: a), to: calendar.startOfDay(for: b)).day ?? 0
+        return calendar.date(byAdding: .day, value: n, to: end) ?? end.addingTimeInterval(b.timeIntervalSince(a))
+    }
+
     /// 和区间有没有交集（与 `starts` 里的判断一致）
     static func overlaps(_ o: Occurrence, _ range: DateInterval) -> Bool {
         o.start < range.end && (o.end ?? o.start) >= range.start
@@ -206,13 +223,13 @@ public enum Recurrence {
     static func starts(of item: LifeItem, in range: DateInterval, calendar: Calendar) -> [Date] {
         let span = item.kind == .window ? (item.end ?? item.start).timeIntervalSince(item.start) : item.duration
         guard let rule = item.repeatRule else {
-            let e = item.kind == .deadline ? item.start : item.start.addingTimeInterval(max(span, 0))
+            let e = max(end(of: item, at: item.start, calendar: calendar), item.start)
             return (item.start < range.end && e >= range.start) ? [item.start] : []
         }
         var result: [Date] = []
         let until = item.repeatUntil.map { endOfDay($0, calendar) } ?? .distantFuture
         // 从事项开始那天起逐日检查（区间之前的跳过），最多覆盖到区间结束
-        var day = calendar.startOfDay(for: max(item.start, range.start.addingTimeInterval(-max(span, 0))))
+        var day = calendar.startOfDay(for: max(item.start, range.start.addingTimeInterval(-max(span, 0) - 7200)))
         if day < calendar.startOfDay(for: item.start) { day = calendar.startOfDay(for: item.start) }
         let time = calendar.dateComponents([.hour, .minute], from: item.start)
         let startDay = calendar.dateComponents([.month, .day, .weekday], from: item.start)
@@ -232,7 +249,7 @@ public enum Recurrence {
             }
             if hit, let s = calendar.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0, second: 0, of: day),
                s >= item.start, s <= until {
-                let e = s.addingTimeInterval(max(span, 0))
+                let e = max(end(of: item, at: s, calendar: calendar), s)
                 if s < range.end && e >= range.start { result.append(s) }
             }
             guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }

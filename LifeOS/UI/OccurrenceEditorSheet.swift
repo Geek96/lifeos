@@ -7,11 +7,21 @@ struct OccurrenceEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     let occurrence: Occurrence
 
-    @State private var start = Date()
-    @State private var end = Date()
-    @State private var title = ""
-    @State private var location = ""
-    @State private var note = ""
+    @State private var start: Date
+    @State private var end: Date
+    @State private var title: String
+    @State private var location: String
+    @State private var note: String
+
+    /// 内容在第一次画之前就备好（同 `ItemEditorSheet`）
+    init(occurrence: Occurrence) {
+        self.occurrence = occurrence
+        _start = State(initialValue: occurrence.start)
+        _end = State(initialValue: occurrence.end ?? occurrence.start)
+        _title = State(initialValue: occurrence.title)
+        _location = State(initialValue: occurrence.location)
+        _note = State(initialValue: occurrence.note)
+    }
 
     var body: some View {
         let item = model.item(for: occurrence)
@@ -22,7 +32,7 @@ struct OccurrenceEditorSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 TextField("标题", text: $title)
-                DatePicker(item?.kind == .window ? "从" : "开始", selection: $start,
+                DatePicker(item?.kind == .window ? "从" : "开始", selection: startBinding,
                            displayedComponents: timed ? [.date, .hourAndMinute] : [.date])
                 if hasEnd {
                     DatePicker(item?.kind == .window ? "到" : "结束", selection: $end, in: start...,
@@ -44,12 +54,6 @@ struct OccurrenceEditorSheet: View {
             .padding()
         }
         .frame(width: 420)
-        .onAppear(perform: load)
-        .onChange(of: start) { old, new in
-            // 改开始时保持时长
-            if hasEnd { end = end.addingTimeInterval(new.timeIntervalSince(old)) }
-            if end < new { end = new }
-        }
     }
 
     private var timed: Bool {
@@ -62,40 +66,21 @@ struct OccurrenceEditorSheet: View {
         return (item.kind == .event && timed) || item.kind == .window
     }
 
-    private func load() {
-        start = occurrence.start
-        end = occurrence.end ?? occurrence.start
-        title = occurrence.title
-        location = occurrence.location
-        note = occurrence.note
+    /// 用户改开始时保持时长。只在用户改的时候动：放在 onChange 里会把载入时的赋值也算进去，结束时间就乱了
+    private var startBinding: Binding<Date> {
+        Binding(get: { start }, set: { new in
+            if hasEnd { end = end.addingTimeInterval(new.timeIntervalSince(start)) }
+            if end < new { end = new }
+            start = new
+        })
     }
 
     /// 只写和系列不一样的字段
     private func save() {
         guard let item = model.item(for: occurrence), let series = occurrence.seriesStart else { return }
-        let cal = model.calendar
-        // 系列原本这一次的样子（不套例外）
-        var plain = item
-        plain.exceptions = []
-        let original = Recurrence.occurrences(of: plain, in: DateInterval(start: cal.startOfDay(for: series), duration: 86400), calendar: cal)
-            .first { $0.id == occurrence.id }
-        var x = RecurrenceException(date: series)
-        let s = timed ? start : cal.startOfDay(for: start)
-        if s != (original?.start ?? series) { x.start = s }
-        if hasEnd {
-            // 时间窗的结束按天比较
-            let e = timed ? end : cal.startOfDay(for: end)
-            let o = original?.end.map { timed ? $0 : cal.startOfDay(for: $0) }
-            let shifted = o.map { $0.addingTimeInterval(s.timeIntervalSince(original?.start ?? series)) }
-            if e != shifted { x.end = e }
-        }
-        let t = title.trimmingCharacters(in: .whitespaces)
-        if t != item.title { x.title = t }
-        let l = location.trimmingCharacters(in: .whitespaces)
-        if !l.isEmpty, l != item.location { x.location = l }
-        let n = note.trimmingCharacters(in: .whitespaces)
-        if !n.isEmpty { x.note = n }
-        model.setException(x, for: occurrence, of: item,
+        let x = RecurrenceException.changes(of: item, seriesStart: series, start: start, end: hasEnd ? end : nil,
+                                            title: title, location: location, note: note, calendar: model.calendar)
+        model.setException(x, date: series, of: item,
                            message: x.isEmpty ? "这一次和系列一样" : "已保存：只改 \(Fmt.shortDay(series)) 这一次")
         dismiss()
     }
