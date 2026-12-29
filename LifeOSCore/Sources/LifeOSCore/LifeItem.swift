@@ -43,6 +43,8 @@ public struct LifeItem: Identifiable, Hashable, Sendable {
     public var reminders: [TimeInterval]?
     /// 专注时归到哪一类（frontmatter `focus`，如 `科研 › agentic judge › 读论文`）；空 = 没写
     public var focus: String
+    /// 还有内容没并进来的 Syncthing 冲突副本（读 vault 时填，不是文件里的字段）；界面提示一句
+    public var unmergedCopies: [URL] = []
 
     public init(fileURL: URL, kind: Kind, title: String, start: Date, end: Date? = nil, startHasTime: Bool = true,
                 allDay: Bool = false, location: String = "", repeatRule: RepeatRule? = nil, repeatUntil: Date? = nil,

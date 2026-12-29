@@ -504,28 +504,30 @@ final class AppModel {
 
     /// 重复事项写完后：收走已并进正本的冲突副本、重新读、提示（可撤销）
     private func finish(_ w: SeriesWrite, _ item: LifeItem, before: String?, message: String) {
-        let putBack = trashCopies(w.absorbed)
+        var undo = VaultUndo(url: item.fileURL, before: before)
+        undo?.add(VaultUndo.collect(w, trash: Self.moveToTrash))
         reload()
-        let restore = restorer(item.fileURL, before)
-        var undo: (@MainActor () -> Void)?
-        if let restore {
-            undo = {
-                putBack()
-                restore()
-            }
-        }
-        let tail = w.orphaned > 0 ? "；有 \(w.orphaned) 次单独改动对不上了" : ""
-        feedback.show(message + tail, undo: undo)
+        feedback.show(message + Self.tail(w), undo: undo.map(undoAction))
     }
 
-    /// 把冲突副本移到废纸篓；返回“放回去”
-    private func trashCopies(_ urls: [URL]) -> @MainActor () -> Void {
-        var moved: [(URL, URL)] = []
-        for url in urls {
-            var result: NSURL?
-            if (try? FileManager.default.trashItem(at: url, resultingItemURL: &result)) != nil, let t = result as URL? { moved.append((t, url)) }
+    /// 写完要补的一句
+    private static func tail(_ w: SeriesWrite) -> String {
+        (w.orphaned > 0 ? "；有 \(w.orphaned) 次单独改动对不上了" : "")
+            + (w.kept.isEmpty ? "" : "；同步冲突的副本没并完，留着了")
+    }
+
+    private static func moveToTrash(_ url: URL) throws -> URL? {
+        var result: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+        return result as URL?
+    }
+
+    private func undoAction(_ undo: VaultUndo) -> @MainActor () -> Void {
+        { [weak self] in
+            let done = (try? undo.run()) ?? false
+            self?.reload()
+            if !done { self?.feedback.show("文件后来又改过，没有撤销") }
         }
-        return { for (t, url) in moved { try? FileManager.default.moveItem(at: t, to: url) } }
     }
 
     // MARK: 重复事项里的单独一次（写 frontmatter 的 exceptions）
@@ -571,11 +573,7 @@ final class AppModel {
 
     /// 撤销：把文件内容写回改动前
     private func restorer(_ url: URL, _ before: String?) -> (@MainActor () -> Void)? {
-        guard let before else { return nil }
-        return { [weak self] in
-            try? before.write(to: url, atomically: true, encoding: .utf8)
-            self?.reload()
-        }
+        VaultUndo(url: url, before: before).map(undoAction)
     }
 
     func toggleDone(_ item: LifeItem) {
@@ -584,22 +582,23 @@ final class AppModel {
 
     /// 移到废纸篓（可在访达里找回），并支持撤销
     func trash(_ item: LifeItem) {
+        guard let store else { return }
         var result: NSURL?
-        let copies = store?.absorbedCopies(of: item, calendar: calendar) ?? []
+        let conflicts = store.conflicts(of: item, calendar: calendar)
         do {
             try FileManager.default.trashItem(at: item.fileURL, resultingItemURL: &result)
-            let putBack = trashCopies(copies)
+            let moved = VaultUndo.collect(conflicts, trash: Self.moveToTrash)
             selected = nil
             reload()
             var undo: (@MainActor () -> Void)?
             if let trashed = result as URL? {
                 undo = { [weak self] in
                     try? FileManager.default.moveItem(at: trashed, to: item.fileURL)
-                    putBack()
+                    VaultUndo.putBack(moved)
                     self?.reload()
                 }
             }
-            feedback.show("已移到废纸篓：\(item.title)", undo: undo)
+            feedback.show("已移到废纸篓：\(item.title)" + Self.tail(conflicts), undo: undo)
         } catch {
             feedback.show("没能删除：\(error.localizedDescription)")
         }

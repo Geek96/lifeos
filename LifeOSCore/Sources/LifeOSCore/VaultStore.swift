@@ -27,10 +27,13 @@ public struct VaultStore: Sendable {
         var texts: [URL: String] = [:]
         let files = markdownFiles(in: itemsDir)
         for url in files { texts[url] = try? String(contentsOf: url, encoding: .utf8) }
-        let (merged, absorbed) = Self.mergeConflicts(texts, calendar: calendar)
+        let merges = Self.mergeConflicts(texts, calendar: calendar)
+        let hidden = Set(merges.values.flatMap { Array($0.absorbed.keys) + $0.kept })
         return files.compactMap { url in
-            guard !absorbed.contains(url), let text = merged[url] ?? texts[url] else { return nil }
-            return LifeItem.parse(text: text, fileURL: url, calendar: calendar)
+            guard !hidden.contains(url), let text = merges[url]?.text ?? texts[url] else { return nil }
+            var item = LifeItem.parse(text: text, fileURL: url, calendar: calendar)
+            item?.unmergedCopies = merges[url]?.kept ?? []
+            return item
         }
     }
 

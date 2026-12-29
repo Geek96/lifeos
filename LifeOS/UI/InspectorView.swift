@@ -126,6 +126,14 @@ struct LifeDetail: View {
                 .help("去掉这一次的单独改动，和系列一样")
         }
         SeriesAdjustmentList(item: item)
+        if let copy = item.unmergedCopies.first {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("两台设备同时改过，有一份副本没并完。现在按正本显示，副本留着。", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.orange)
+                Button("在访达中显示副本") { model.reveal(copy) }.buttonStyle(.link)
+            }
+            .font(.callout)
+        }
 
         Divider()
         VStack(alignment: .leading, spacing: 8) {

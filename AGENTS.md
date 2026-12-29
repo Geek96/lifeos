@@ -40,7 +40,7 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   电脑版编辑（按钮、双击）、删除、拖动重复事项都先问“只这一次 / 整个系列”（`AppModel.scopeRequest` → `RepeatScopeDialog`）；已调整过的那一次拖动只改它自己、不问。
   “只这一次”经 `VaultStore.setException`，“整个系列”经 `updateSeries` / `moveSeries`（例外的 date 跟着系列挪，对不上的留着并提示）。
   检查器“单独改过的 N 次”（`SeriesAdjustmentList`）能逐条恢复，取消了的也在里面。界面用 `Occurrence.adjustedSystemImage` 图标 + 文字标出（不只靠颜色）。
-  只差 `exceptions` 的 Syncthing 冲突副本在 `loadItems` 里并进正本，写的时候由 `AppModel` 移到废纸篓。手机版只显示。
+  只差 `exceptions` 的 Syncthing 冲突副本在 `loadItems` 里并进正本；每条都并完的，写的时候移到废纸篓，没并完的留着并提示（`LifeItem.unmergedCopies`）。撤销都走 `VaultUndo`。编辑表单保存用 `ItemDraft.changes`，只写改过的字段。手机版只显示。
 - `templates/vault/` 是新 vault 的模板（RULES.md 第 18 版：比 vault 第 17 版多了事项的 `remind`、`focus`，模板去掉了个人内容；入口文件、收件箱、lifeos.json 示例）。
 
 ## 插件

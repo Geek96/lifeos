@@ -45,6 +45,8 @@ public enum Frontmatter {
     struct ListEntry {
         var fields: [String: String]
         fileprivate(set) var lines: [String]
+        /// 这一项上面的注释和空行（说的是这一项，跟着它走）
+        var leading: [String] = []
         /// 新写的项，写进文件时按列表现有的缩进排
         fileprivate var isNew = false
 
@@ -66,19 +68,66 @@ public enum Frontmatter {
             isNew = true
         }
 
-        /// 只换某个字段的值，行里别的东西（注释）不动
+        /// 只换某个字段的值，行里别的东西（注释）不动。值是带引号转义的、找不到原文时整行重写
         mutating func replaceValue(of key: String, with value: String) {
-            guard let old = fields[key], !old.isEmpty else { return }
-            for i in lines.indices {
-                var t = lines[i].trimmingCharacters(in: .whitespaces)
-                if i == 0 { t = String(t.dropFirst()).trimmingCharacters(in: .whitespaces) }
-                guard keyValue(t)?.0 == key, let colon = lines[i].firstIndex(of: ":"),
-                      let r = lines[i].range(of: old, range: colon..<lines[i].endIndex) else { continue }
+            guard let i = line(of: key), fields[key] != value else { return }
+            if let old = fields[key], !old.isEmpty, let colon = lines[i].firstIndex(of: ":"),
+               let r = lines[i].range(of: old, range: colon..<lines[i].endIndex), quote(value) == value {
                 lines[i].replaceSubrange(r, with: value)
-                fields[key] = value
-                return
+            } else if let colon = lines[i].firstIndex(of: ":") {
+                lines[i] = lines[i][...colon] + " " + quote(value)
+            }
+            fields[key] = value
+        }
+
+        /// 改成这些字段：没变的行（和行尾注释）原样留着，`known` 里不再需要的删掉，不认识的不动
+        mutating func update(_ pairs: [(String, String)], known: Set<String>) {
+            for key in fields.keys where known.contains(key) && !pairs.contains(where: { $0.0 == key }) {
+                if let i = line(of: key), i > 0 { lines.remove(at: i); fields[key] = nil }
+            }
+            let indent = lines[0].prefix { $0 == " " || $0 == "\t" } + "  "
+            for (key, value) in pairs {
+                if line(of: key) != nil {
+                    replaceValue(of: key, with: value)
+                } else {
+                    lines.append(isNew ? "  \(key): \(quote(value))" : "\(indent)\(key): \(quote(value))")
+                    fields[key] = value
+                }
             }
         }
+
+        /// 第一个字段是不是 `date`（写在 `- ` 后面的那个）
+        var startsWithDate: Bool { line(of: "date") == 0 }
+
+        private func line(of key: String) -> Int? {
+            lines.indices.first { i in
+                var t = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                if i == 0 { t = String(t.dropFirst()).trimmingCharacters(in: .whitespaces) }
+                return !t.hasPrefix("#") && keyValue(t)?.0 == key
+            }
+        }
+
+        /// 去掉缩进、空行后的内容（含注释），比较两项是不是一模一样
+        var content: [String] { Frontmatter.trimmed(lines) }
+    }
+
+    /// 一个块状列表：各项，加上最后一项后面的注释
+    struct EntryList {
+        var items: [ListEntry] = []
+        var tail: [String] = []
+
+        /// 删掉一项；它上面的注释留给下一项（没有下一项就留在末尾）
+        mutating func remove(at i: Int) {
+            let leading = items.remove(at: i).leading
+            if i < items.count { items[i].leading = leading + items[i].leading } else { tail = leading + tail }
+        }
+
+        /// 所有注释（去掉缩进）
+        var comments: [String] { Frontmatter.trimmed(items.flatMap(\.leading) + tail) }
+    }
+
+    fileprivate static func trimmed(_ lines: [String]) -> [String] {
+        lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     struct UnreadableList: LocalizedError {
@@ -94,36 +143,38 @@ public enum Frontmatter {
     /// ```
     /// 每个 `- ` 开始一项，项里是 `key: value`；`- ` 前面不缩进也认。没有这个字段 = 空数组。
     public static func list(_ text: String, key: String) -> [[String: String]] {
-        entries(text, key: key).map(\.fields)
+        entries(text, key: key).items.map(\.fields)
     }
 
-    static func entries(_ text: String, key: String) -> [ListEntry] {
+    static func entries(_ text: String, key: String) -> EntryList {
         let lines = text.components(separatedBy: "\n")
-        guard let block = listBlock(lines, key: key) else { return [] }
-        return split(Array(lines[(block.lowerBound + 1)..<block.upperBound])).entries
+        guard let block = listBlock(lines, key: key) else { return EntryList() }
+        return split(Array(lines[(block.lowerBound + 1)..<block.upperBound]))
     }
 
-    /// 改块状列表：只动改过的项，其他项逐字节保留；改成空的 = 删掉这个字段。
+    /// 改块状列表：只动改过的项，其他项和注释逐字节保留；什么都不剩 = 删掉这个字段。
     /// 字段写成了认不出的样子（比如 `[{…}]` 写在一行里）时抛错，不覆盖用户写的东西。
-    static func editList(_ text: String, key: String, _ edit: (inout [ListEntry]) -> Void) throws -> String {
+    static func editList(_ text: String, key: String, _ edit: (inout EntryList) -> Void) throws -> String {
         var lines = text.components(separatedBy: "\n")
         let block = listBlock(lines, key: key)
-        var head: [String] = [], entries: [ListEntry] = []
+        var list = EntryList()
         if let block {
             let inline = keyValue(lines[block.lowerBound])?.1 ?? ""
-            (head, entries) = split(Array(lines[(block.lowerBound + 1)..<block.upperBound]))
-            let strayHead = head.contains { let t = $0.trimmingCharacters(in: .whitespacesAndNewlines); return !t.isEmpty && !t.hasPrefix("#") }
-            guard ["", "[]", "null", "~"].contains(inline) || inline.hasPrefix("#"), !strayHead else { throw UnreadableList(key: key) }
+            list = split(Array(lines[(block.lowerBound + 1)..<block.upperBound]))
+            // 一个 `- ` 都没有、却有不是注释的内容
+            let stray = list.comments.contains { !$0.hasPrefix("#") }
+            guard ["", "[]", "null", "~"].contains(inline) || inline.hasPrefix("#"), !stray else { throw UnreadableList(key: key) }
         }
-        let indent = entries.first.map { String($0.lines[0].prefix { $0 == " " || $0 == "\t" }) } ?? "  "
-        edit(&entries)
-        let body = entries.flatMap { e in e.isNew ? e.lines.map { indent + $0 } : e.lines }
+        let indent = list.items.first.map { String($0.lines[0].prefix { $0 == " " || $0 == "\t" }) } ?? "  "
+        edit(&list)
+        let body = list.items.flatMap { e in e.leading + (e.isNew ? e.lines.map { indent + $0 } : e.lines) } + list.tail
+        let empty = list.items.isEmpty && list.comments.isEmpty
         if let block {
             // 本来就是 `exceptions:` 开头的那行原样留着（可能有注释）；`[]` 之类换掉
             let inline = keyValue(lines[block.lowerBound])?.1 ?? ""
             let first = inline.isEmpty || inline.hasPrefix("#") ? lines[block.lowerBound] : "\(key):"
-            lines.replaceSubrange(block, with: entries.isEmpty ? [] : [first] + head + body)
-        } else if !entries.isEmpty {
+            lines.replaceSubrange(block, with: empty ? [] : [first] + body)
+        } else if !empty {
             if blockRange(lines) == nil { lines = ["---", "---"] + lines }
             guard let range = blockRange(lines) else { return text }
             lines.insert(contentsOf: ["\(key):"] + body, at: range.upperBound)
@@ -138,16 +189,30 @@ public enum Frontmatter {
         return i..<(i + 1 + continuationCount(lines, after: i, before: range.upperBound))
     }
 
-    /// 按 `- ` 切成一项一项；第一个 `- ` 之前的行（注释）单独放
-    private static func split(_ lines: [String]) -> (head: [String], entries: [ListEntry]) {
-        var head: [String] = [], groups: [[String]] = []
+    /// 按 `- ` 切成一项一项；两项之间的注释和空行归下一项
+    private static func split(_ lines: [String]) -> EntryList {
+        var list = EntryList(), current: [String] = [], pending: [String] = [], leading: [String] = []
+        func close() {
+            guard !current.isEmpty else { return }
+            var e = ListEntry(lines: current)
+            e.leading = leading
+            list.items.append(e)
+        }
         for line in lines {
             let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.hasPrefix("- ") || t == "-" { groups.append([line]) }
-            else if groups.isEmpty { head.append(line) }
-            else { groups[groups.count - 1].append(line) }
+            if t.hasPrefix("- ") || t == "-" {
+                close()
+                (current, leading, pending) = ([line], pending, [])
+            } else if t.isEmpty || t.hasPrefix("#") || current.isEmpty {
+                pending.append(line)
+            } else {
+                current += pending + [line]
+                pending = []
+            }
         }
-        return (head, groups.map(ListEntry.init(lines:)))
+        close()
+        list.tail = pending
+        return list
     }
 
     /// 第 i 行之后属于它的行（块状值的内容）有几行：缩进行；字段后面没写值时，顶格的 `- ` 也算。

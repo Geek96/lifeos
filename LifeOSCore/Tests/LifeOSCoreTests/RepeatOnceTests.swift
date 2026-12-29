@@ -116,12 +116,12 @@ private func starts(_ i: LifeItem, _ a: String, _ b: String) -> [String] {
             let i = store.loadItems(calendar: cal)[0]
             #expect(i.exceptions.count == 2)
             try store.setException(RecurrenceException(date: d("2026-11-09"), note: "改到 #2 教室"), forSeriesDate: d("2026-11-09"), of: i, calendar: cal)
-            #expect(try read(url) == head + "exceptions:\n" + mine.replacingOccurrences(of: "- date: 2026-11-11", with: "- date: 2026-11-09\n  note: \"改到 #2 教室\"\n- date: 2026-11-11")
+            #expect(try read(url) == head + "exceptions:\n" + mine.replacingOccurrences(of: "\n\n# 说明", with: "\n- date: 2026-11-09\n  note: \"改到 #2 教室\"\n\n# 说明")
                 + "done: false\n---\n正文\n")
             #expect(store.loadItems(calendar: cal)[0].exceptions.first { $0.date == d("2026-11-09") }?.note == "改到 #2 教室")
             // 改有陌生字段的那条：陌生字段留着
             try store.setException(RecurrenceException(date: d("2026-11-11"), skip: true), forSeriesDate: d("2026-11-11"), of: i, calendar: cal)
-            #expect(try read(url).contains("- date: 2026-11-11\n  skip: true\n  mood: 好\ndone: false"))
+            #expect(try read(url).contains("# 说明\n- date: 2026-11-11\n  mood: 好\n  skip: true\ndone: false"))
         }
     }
 
@@ -190,9 +190,9 @@ private func starts(_ i: LifeItem, _ a: String, _ b: String) -> [String] {
         try withVault { store, url in
             let copy = store.itemsDir.appendingPathComponent("样本.sync-conflict-20261103-101112-ABCDEFG.md")
             let tail = "---\n正文\n"
-            // 正本取消 11-04、改了 11-09；另一台取消 11-09、11-11
+            // 正本取消 11-04、改了 11-09；另一台也有 11-09 这条，又取消 11-11
             try write(head + "exceptions:\n  - date: 2026-11-04\n    skip: true\n  - date: 2026-11-09\n    note: 正本\n" + tail, url)
-            try write(head + "exceptions:\n  - date: 2026-11-09\n    skip: true\n  - date: 2026-11-11\n    skip: true\n" + tail, copy)
+            try write(head + "exceptions:\n  - date: 2026-11-09\n    note: 正本\n  - date: 2026-11-11\n    skip: true\n" + tail, copy)
             let items = store.loadItems(calendar: cal)
             #expect(items.count == 1 && items[0].fileURL.lastPathComponent == "样本.md")
             #expect(starts(items[0], "2026-11-02", "2026-11-16") == ["2026-11-02 18:00", "2026-11-09 18:00"])
