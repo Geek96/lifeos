@@ -91,12 +91,13 @@ struct BoardFlowPage: View {
         HStack(spacing: Theme.Space.xs) {
             Button { open(.tab(.flow)) } label: { Label("所有推进图", systemImage: "chevron.left") }.help("回到总览（Esc）")
             Spacer(minLength: 0)
-            // 换图后重建按钮：快捷键登记的动作不会跟着更新，不重建会按上一张图算前后，跳过一张
+            // 快捷键登记的动作不会跟着更新：换了图，或者看着的时候名单顺序变了、少了一张，都要重建按钮
+            let near = overview.neighbors(of: shown)
             Group {
                 hop(overview, forward: false).keyboardShortcut(.upArrow, modifiers: [.command, .option])
                 hop(overview, forward: true).keyboardShortcut(.downArrow, modifiers: [.command, .option])
             }
-            .id(shown)
+            .id([shown, near.previous?.name ?? "", near.next?.name ?? ""])
         }
         .buttonStyle(.borderless)
         .font(.boardMid)

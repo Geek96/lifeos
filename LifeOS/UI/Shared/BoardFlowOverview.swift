@@ -240,9 +240,11 @@ struct FlowSideList: View {
             ForEach(overview.open) { row($0) }
             if !overview.folded.isEmpty {
                 // 正在看的就在里面时展开着，不然左边找不到它
-                BoardFold("做完的、收起的 \(overview.folded.count) 张", open: overview.folded.contains { $0.name == current }) {
+                let inside = overview.folded.contains { $0.name == current }
+                BoardFold("做完的、收起的 \(overview.folded.count) 张", open: inside) {
                     ForEach(overview.folded) { row($0) }
                 }
+                .id(inside)      // 展开与否只认初值，用快捷键走进来时要重建
             }
         }
     }
