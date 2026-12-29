@@ -7,7 +7,13 @@ struct ItemEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: AppModel.EditorRequest
 
-    @State private var draft = ItemDraft()
+    @State private var draft: ItemDraft
+
+    /// 内容在第一次画之前就备好：等 onAppear 再填的话，日期选择器会停在默认的“现在”
+    init(request: AppModel.EditorRequest, calendar: Calendar) {
+        self.request = request
+        _draft = State(initialValue: Self.load(request, calendar))
+    }
 
     private var isEditing: Bool { request.item != nil }
 
@@ -76,7 +82,6 @@ struct ItemEditorSheet: View {
             .padding()
         }
         .frame(width: 460)
-        .onAppear(perform: load)
     }
 
     private var kindHint: String {
@@ -96,8 +101,8 @@ struct ItemEditorSheet: View {
         })
     }
 
-    private func load() {
-        let cal = model.calendar
+    private static func load(_ request: AppModel.EditorRequest, _ cal: Calendar) -> ItemDraft {
+        var draft = ItemDraft()
         if let item = request.item {
             draft = ItemDraft(item: item, calendar: cal)
         } else {
@@ -108,6 +113,7 @@ struct ItemEditorSheet: View {
             draft.end = draft.kind == .window ? (cal.date(byAdding: .day, value: 6, to: draft.start) ?? draft.start) : draft.start.addingTimeInterval(3600)
         }
         draft.until = draft.hasUntil ? draft.until : (cal.date(byAdding: .month, value: 3, to: draft.start) ?? draft.start)
+        return draft
     }
 
     private func create(_ cal: Calendar) {

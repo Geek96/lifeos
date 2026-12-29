@@ -7,11 +7,21 @@ struct OccurrenceEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     let occurrence: Occurrence
 
-    @State private var start = Date()
-    @State private var end = Date()
-    @State private var title = ""
-    @State private var location = ""
-    @State private var note = ""
+    @State private var start: Date
+    @State private var end: Date
+    @State private var title: String
+    @State private var location: String
+    @State private var note: String
+
+    /// 内容在第一次画之前就备好（同 `ItemEditorSheet`）
+    init(occurrence: Occurrence) {
+        self.occurrence = occurrence
+        _start = State(initialValue: occurrence.start)
+        _end = State(initialValue: occurrence.end ?? occurrence.start)
+        _title = State(initialValue: occurrence.title)
+        _location = State(initialValue: occurrence.location)
+        _note = State(initialValue: occurrence.note)
+    }
 
     var body: some View {
         let item = model.item(for: occurrence)
@@ -44,7 +54,6 @@ struct OccurrenceEditorSheet: View {
             .padding()
         }
         .frame(width: 420)
-        .onAppear(perform: load)
     }
 
     private var timed: Bool {
@@ -64,14 +73,6 @@ struct OccurrenceEditorSheet: View {
             if end < new { end = new }
             start = new
         })
-    }
-
-    private func load() {
-        start = occurrence.start
-        end = occurrence.end ?? occurrence.start
-        title = occurrence.title
-        location = occurrence.location
-        note = occurrence.note
     }
 
     /// 只写和系列不一样的字段
