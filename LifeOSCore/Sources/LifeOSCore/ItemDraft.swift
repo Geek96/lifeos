@@ -77,10 +77,11 @@ public struct ItemDraft: Equatable, Sendable {
                 out.append(("end", DateText.format(end, withTime: true, calendar: cal)))
             }
         case .event:
-            // 全天：表单不显示结束。跨了几天的挪开始时保持天数
-            if let e = item.end, startChanged || shape {
-                let multi = !cal.isDate(e, inSameDayAs: item.start) && e > item.start
-                let moved = Recurrence.shiftedByDays(e, from: item.start, to: start, cal)
+            // 全天：表单不显示结束。跨了几天的挪开始时保持天数；从有时刻改来的，满 24 小时才算跨天（22:00 到次日 02:00 是一天）
+            if let old = item.end, startChanged || shape {
+                let from = wasTimed ? start : item.start, e = wasTimed ? end : old
+                let multi = !cal.isDate(e, inSameDayAs: from) && (wasTimed ? e.timeIntervalSince(from) >= 86400 : e > from)
+                let moved = Recurrence.shiftedByDays(e, from: from, to: start, cal)
                 out.append(("end", multi ? DateText.format(moved, withTime: false, calendar: cal) : nil))
             }
         }

@@ -105,26 +105,32 @@ extension VaultStore {
 
     /// 改重复事项的系列字段。例外的 `date` 跟着系列挪（每周一改到每周二，“11-02 那次取消”变成“11-03 那次取消”）；
     /// 例外自己写的 `start` / `end` 是用户定下的时刻，不动。挪了也对不上的留在文件里，数量在 `orphaned`。
-    /// `shiftDays` 不传时按新旧的开始和规则推（只有每周一天、每月、每年推得出来）。
+    /// 怎么挪按新旧的开始和规则推（只有每周一天、每月、每年推得出来）。
     @discardableResult
-    public func updateSeries(_ item: LifeItem, set changes: [(String, String?)], shiftDays: Int? = nil,
+    public func updateSeries(_ item: LifeItem, set changes: [(String, String?)],
                              calendar: Calendar = .current) throws -> SeriesWrite {
+        try updateSeries(item, set: changes, calendar: calendar) { Self.inferredShift(from: $0, to: $1, calendar: calendar) }
+    }
+
+    /// 原来某一次的日子 → 现在的日子
+    typealias DayMap = (Date) -> Date?
+
+    /// `shift`：给出改前、改后的事项，返回例外的日子怎么挪；nil = 不挪
+    private func updateSeries(_ item: LifeItem, set changes: [(String, String?)], calendar: Calendar,
+                              shift: (LifeItem, LifeItem) -> DayMap?) throws -> SeriesWrite {
         var m = try merged(item, calendar: calendar)
         var text = m.text
         let before = LifeItem.parse(text: text, fileURL: item.fileURL, calendar: calendar) ?? item
         text = Frontmatter.update(text, set: changes)
         var orphaned = 0
         if !before.exceptions.isEmpty, let after = LifeItem.parse(text: text, fileURL: item.fileURL, calendar: calendar) {
-            let n = shiftDays ?? Self.inferredShift(from: before, to: after, calendar: calendar)
+            let map = shift(before, after)
             func hits(_ i: LifeItem, _ d: Date) -> Bool { Recurrence.seriesStart(of: i, on: d, calendar: calendar) != nil }
-            if n != 0, after.repeatRule != nil {
+            if let map, after.repeatRule != nil {
                 text = try Frontmatter.editList(text, key: Self.exceptionsKey) { list in
-                    // 每年重复的中间隔不隔 2 月 29 日，差的天数会多一天少一天
-                    let tries = after.repeatRule == .yearly ? [n, n - 1, n + 1] : [n]
                     for i in list.items.indices {
                         guard let d = Self.day(of: list.items[i], calendar), hits(before, d),
-                              let moved = tries.lazy.compactMap({ calendar.date(byAdding: .day, value: $0, to: d) }).first(where: { hits(after, $0) })
-                        else { continue }
+                              let moved = map(d), hits(after, moved) else { continue }
                         list.items[i].replaceValue(of: "date", with: DateText.format(moved, withTime: false, calendar: calendar))
                     }
                 }
@@ -149,26 +155,18 @@ extension VaultStore {
         // 每天重复的只改钟点；只拖了钟点的不动日子
         let n = rule == .daily ? 0 : calendar.dateComponents([.day], from: day0, to: day1).day ?? 0
         var newRule = rule
-        /// 原来某一次的日子 → 挪完以后的日子
-        var map: (Date) -> Date? = { calendar.date(byAdding: .day, value: n, to: calendar.startOfDay(for: $0)) }
+        var map = Self.byDays(n, calendar)
         if n != 0 {
             switch rule {
             case .daily: break
             case .weekly(let days): newRule = .weekly(Set(days.map { (($0 - 1 + n) % 7 + 7) % 7 + 1 }))
             case .monthly(let d):
                 let target = new.day ?? 1
-                let month = { (x: Date) in calendar.dateInterval(of: .month, for: x)?.start }
-                let months = month(day0).flatMap { a in month(day1).flatMap { calendar.dateComponents([.month], from: a, to: $0).month } } ?? 0
-                map = { x in
-                    guard let first = month(x), let m = calendar.date(byAdding: .month, value: months, to: first),
-                          let len = calendar.range(of: .day, in: .month, for: m)?.count else { return nil }
-                    return calendar.date(byAdding: .day, value: min(target, len) - 1, to: m)
-                }
+                map = Self.byMonths(Self.monthIndex(day1, calendar) - Self.monthIndex(day0, calendar), day: target, calendar)
                 let firstDay = map(item.start).map { calendar.component(.day, from: $0) }
                 newRule = d > 0 || firstDay != target ? .monthly(target) : rule
             case .yearly:
-                let years = (new.year ?? 0) - calendar.component(.year, from: day0)
-                map = { calendar.date(from: DateComponents(year: calendar.component(.year, from: $0) + years, month: new.month, day: new.day)) }
+                map = Self.byYears((new.year ?? 0) - calendar.component(.year, from: day0), month: new.month, day: new.day, calendar)
             }
         }
         // `start` 可以早于第一次（start 20 日、monthly:15）：从真正的第一次挪，不然中间会多出一次
@@ -196,28 +194,57 @@ extension VaultStore {
                 changes.append(("repeat_until", DateText.format(u, withTime: false, calendar: calendar)))
             }
         }
-        return try updateSeries(item, set: changes, shiftDays: n, calendar: calendar)
+        return try updateSeries(item, set: changes, calendar: calendar) { _, _ in n == 0 ? nil : map }
     }
 
-    /// 编辑表单改了开始或规则时，每一次挪了几天；推不出来就是 0。
-    /// 落在星期几 / 几号没变 = 只是系列从别的日子开始，后面的次数还在原处，例外不动（0）。
-    /// 变了：开始也跟着变时按开始实际差的天数，不然在同一周 / 同一月里比。
-    static func inferredShift(from old: LifeItem, to new: LifeItem, calendar: Calendar) -> Int {
-        let moved = calendar.dateComponents([.day], from: calendar.startOfDay(for: old.start), to: calendar.startOfDay(for: new.start)).day ?? 0
-        func component(_ c: Calendar.Component, _ i: LifeItem) -> Int { calendar.component(c, from: i.start) }
+    private static func byDays(_ n: Int, _ calendar: Calendar) -> DayMap {
+        { calendar.date(byAdding: .day, value: n, to: calendar.startOfDay(for: $0)) }
+    }
+
+    /// 往后 `months` 个月的 `day` 号（月底不够取最后一天）
+    private static func byMonths(_ months: Int, day: Int, _ calendar: Calendar) -> DayMap {
+        { x in
+            guard let first = calendar.dateInterval(of: .month, for: x)?.start,
+                  let m = calendar.date(byAdding: .month, value: months, to: first),
+                  let len = calendar.range(of: .day, in: .month, for: m)?.count else { return nil }
+            return calendar.date(byAdding: .day, value: min(day, len) - 1, to: m)
+        }
+    }
+
+    private static func byYears(_ years: Int, month: Int?, day: Int?, _ calendar: Calendar) -> DayMap {
+        { calendar.date(from: DateComponents(year: calendar.component(.year, from: $0) + years, month: month, day: day)) }
+    }
+
+    private static func monthIndex(_ d: Date, _ calendar: Calendar) -> Int {
+        calendar.component(.year, from: d) * 12 + calendar.component(.month, from: d)
+    }
+
+    /// 编辑表单改了开始或规则时，每一次怎么挪；nil = 不挪或推不出来。
+    /// 落在星期几 / 几号没变 = 只是系列从别的日子开始，后面的次数还在原处，例外不动。
+    /// 变了：看开始挪了多少，**去掉整周期**（推迟 8 天的每周事项，每一次只挪 1 天）；开始对不上规则时在同一周 / 同一月里比。
+    static func inferredShift(from old: LifeItem, to new: LifeItem, calendar: Calendar) -> DayMap? {
+        let a = calendar.startOfDay(for: old.start), b = calendar.startOfDay(for: new.start)
+        let whole = calendar.dateComponents([.year, .month], from: a, to: b)
+        func component(_ c: Calendar.Component, _ d: Date) -> Int { calendar.component(c, from: d) }
         switch (old.repeatRule, new.repeatRule) {
-        case (.weekly(let a)?, .weekly(let b)?):
-            guard a.count <= 1, b.count <= 1 else { return 0 }
-            let x = a.first ?? component(.weekday, old), y = b.first ?? component(.weekday, new)
+        case (.weekly(let p)?, .weekly(let q)?):
+            guard p.count <= 1, q.count <= 1 else { return nil }
+            let x = p.first ?? component(.weekday, a), y = q.first ?? component(.weekday, b)
             let diff = (y + 5) % 7 - (x + 5) % 7
-            // 开始差的天数和星期几对得上才用它（开始可以不落在重复的那天）
-            return diff != 0 && moved != 0 && (moved - diff) % 7 == 0 ? moved : diff
-        case (.monthly(let a)?, .monthly(let b)?):
-            let x = a > 0 ? a : component(.day, old), y = b > 0 ? b : component(.day, new)
-            return x != y && x == component(.day, old) && y == component(.day, new) ? moved : y - x
+            guard diff != 0 else { return nil }
+            let moved = (calendar.dateComponents([.day], from: a, to: b).day ?? 0) % 7
+            return byDays((moved - diff) % 7 == 0 ? moved : diff, calendar)
+        case (.monthly(let p)?, .monthly(let q)?):
+            let x = p > 0 ? p : component(.day, a), y = q > 0 ? q : component(.day, b)
+            guard x != y else { return nil }
+            let onRule = x == component(.day, a) && y == component(.day, b)
+            let months = monthIndex(b, calendar) - monthIndex(a, calendar) - (whole.year ?? 0) * 12 - (whole.month ?? 0)
+            return byMonths(onRule ? months : 0, day: y, calendar)
         case (.yearly?, .yearly?):
-            return component(.month, old) == component(.month, new) && component(.day, old) == component(.day, new) ? 0 : moved
-        default: return 0
+            let month = component(.month, b), day = component(.day, b)
+            guard component(.month, a) != month || component(.day, a) != day else { return nil }
+            return byYears(component(.year, b) - component(.year, a) - (whole.year ?? 0), month: month, day: day, calendar)
+        default: return nil
         }
     }
 

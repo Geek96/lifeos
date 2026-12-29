@@ -184,4 +184,51 @@ private final class Box {
         try b.write(head, to: b.copy)
         #expect(VaultUndo.collect(w, trash: toTrash).isEmpty && FileManager.default.fileExists(atPath: b.copy.path))
     }
+
+    /// 开始换了日子、又推迟或提前了不止一个周期：例外只挪周期内的差
+    @Test(arguments: [
+        // 规则, 旧开始, 新开始, 新规则, 例外, 应该到
+        ("weekly", "2026-11-02", "2026-11-10", "weekly", "2026-11-16", "2026-11-17"),
+        ("weekly", "2026-09-07", "2026-12-01", "weekly", "2026-12-14", "2026-12-15"),
+        ("weekly:mon", "2026-09-07", "2026-12-01", "weekly:tue", "2026-12-14", "2026-12-15"),
+        ("weekly", "2026-11-01", "2026-11-02", "weekly", "2026-11-08", "2026-11-09"),
+        ("weekly", "2026-11-01", "2026-11-16", "weekly", "2026-11-22", "2026-11-23"),
+        ("weekly", "2026-11-02", "2026-11-01", "weekly", "2026-11-16", "2026-11-15"),
+        ("weekly", "2026-11-10", "2026-10-26", "weekly", "2026-11-17", "2026-11-16"),
+        ("monthly:15", "2026-10-15", "2026-11-20", "monthly:20", "2026-12-15", "2026-12-20"),
+        ("monthly", "2026-10-15", "2027-01-20", "monthly", "2027-02-15", "2027-02-20"),
+        ("monthly:20", "2026-11-20", "2026-08-15", "monthly:15", "2026-12-20", "2026-12-15"),
+        ("monthly", "2026-10-31", "2026-12-01", "monthly", "2026-12-31", "2027-01-01"),
+        ("monthly", "2026-11-01", "2026-10-31", "monthly", "2026-12-01", "2026-11-30"),
+        ("monthly:31", "2026-10-31", "2026-10-29", "monthly:29", "2026-11-30", "2026-11-29"),
+        ("yearly", "2024-02-10", "2026-03-10", "yearly", "2027-02-10", "2027-03-10"),
+        ("yearly", "2024-12-31", "2026-01-01", "yearly", "2026-12-31", "2027-01-01"),
+        ("yearly", "2025-03-10", "2023-02-10", "yearly", "2027-03-10", "2027-02-10"),
+        ("yearly", "2025-01-01", "2024-12-31", "yearly", "2027-01-01", "2026-12-31"),
+    ])
+    func shiftsWithinOnePeriod(_ c: (String, String, String, String, String, String)) throws {
+        let b = try Box()
+        try b.write("start: \(c.1) 18:00\nrepeat: \(c.0)\nexceptions:\n  - date: \(c.4)\n    skip: true")
+        let w = try b.store.updateSeries(b.item, set: [("start", "\(c.2) 18:00"), ("repeat", c.3)], calendar: cal)
+        #expect(b.item.exceptions.map { text($0.date) } == ["\(c.5) 00:00"] && w.orphaned == 0)
+    }
+
+    @Test func draggingMonthlyAcrossMonthsCarriesExceptions() throws {
+        let b = try Box()
+        try b.write("start: 2026-10-15 18:00\nrepeat: monthly:15\nexceptions:\n  - date: 2026-12-15\n    skip: true\n  - date: 2027-02-15\n    note: 甲")
+        let w = try b.store.moveSeries(b.item, from: d("2026-11-15 18:00"), to: d("2026-12-03 18:00"), calendar: cal)
+        #expect(b.item.exceptions.map(\.date) == [d("2027-01-03"), d("2027-03-03")] && w.orphaned == 0)
+    }
+
+    @Test func overnightEventToAllDayStaysOneDay() throws {
+        func end(_ start: String, _ e: String) throws -> String?? {
+            let b = try Box()
+            try b.write("start: \(start)\nend: \(e)")
+            var form = ItemDraft(item: b.item, calendar: cal)
+            form.hasTime = false
+            return form.changes(from: b.item, calendar: cal).first { $0.0 == "end" }.map(\.1)
+        }
+        #expect(try end("2026-11-02 22:00", "2026-11-03 02:00") == .some(nil))
+        #expect(try end("2026-11-02 10:00", "2026-11-04 18:00") == .some("2026-11-04"))
+    }
 }

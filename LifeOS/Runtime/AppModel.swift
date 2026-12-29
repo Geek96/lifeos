@@ -503,17 +503,17 @@ final class AppModel {
     }
 
     /// 重复事项写完后：收走已并进正本的冲突副本、重新读、提示（可撤销）
-    private func finish(_ w: SeriesWrite, _ item: LifeItem, before: String?, message: String) {
+    private func finish(_ w: SeriesWrite, _ item: LifeItem, before: String?, message: String, once: Bool = false) {
         var undo = VaultUndo(url: item.fileURL, before: before)
         undo?.add(VaultUndo.collect(w, trash: Self.moveToTrash))
         reload()
-        feedback.show(message + Self.tail(w), undo: undo.map(undoAction))
+        feedback.show(message + Self.tail(w, once: once), undo: undo.map(undoAction))
     }
 
-    /// 写完要补的一句
-    private static func tail(_ w: SeriesWrite) -> String {
+    /// 写完要补的一句。系列改了或删了以后，没并完的副本和正本对不上，日历上会多出它那一份
+    private static func tail(_ w: SeriesWrite, once: Bool = false) -> String {
         (w.orphaned > 0 ? "；有 \(w.orphaned) 次单独改动对不上了" : "")
-            + (w.kept.isEmpty ? "" : "；同步冲突的副本没并完，留着了")
+            + (w.kept.isEmpty ? "" : once ? "；同步冲突的副本没并完，留着了" : "；没并完的冲突副本会在日历上单独显示")
     }
 
     private static func moveToTrash(_ url: URL) throws -> URL? {
@@ -561,7 +561,7 @@ final class AppModel {
         let before = try? String(contentsOf: item.fileURL, encoding: .utf8)
         do {
             let w = try store.setException(e, forSeriesDate: date, of: item, calendar: calendar)
-            finish(w, item, before: before, message: message)
+            finish(w, item, before: before, message: message, once: true)
             // id 按原本的日期，挪了时间也能继续选中
             if let s = selected, s.itemID == item.id, let series = s.seriesStart, let now = items.first(where: { $0.id == item.id }) {
                 selected = Recurrence.occurrence(of: now, onSeriesDay: series, calendar: calendar)
