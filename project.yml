@@ -60,6 +60,7 @@ targets:
       - path: LifeOS/UI/Shared/BoardKit.swift
       - path: LifeOS/UI/Shared/BoardHomePage.swift
       - path: LifeOS/UI/Shared/BoardFlowPage.swift
+      - path: LifeOS/UI/Shared/BoardFlowOverview.swift
       - path: LifeOS/UI/Shared/BoardReadingPage.swift
       - path: LifeOS/UI/Shared/BoardDataPage.swift
       - path: LifeOS/UI/Shared/BoardProjectPage.swift

@@ -139,8 +139,11 @@ LifeOS 是“高级日历”：学习之外的生活琐事放在时间上，课�
   - **时区**：看板的日期都按 `派活/看板.json` 的时区（`LifeOSCore/BoardClock.swift`，没有就用设备的），不按设备。看板页面里写日期一律用 `BoardFmt.…(…, calendar)`（`BoardData.calendar` 或环境里的 `boardCalendar`），**不要用 `Fmt` 的日期函数**（它按设备时区）；用量相关的用 `BoardUsage.calendar`。日历、提醒照旧按设备时区。
   - “读过”只存本机 UserDefaults `boardReadingMarks`（id → 内容指纹），不写 vault。看板别的都只读。
   - 决策卡并进“等你一句话”，版本卡进项目详情（`AppVersionCard.project(in:)`），按愿景分组在“所有项目”里。
+  - **推进图是总览—详情**（2026-12-29）：四页里的“推进图”先是总览 `BoardFlowOverview`（一张图一张卡），点进去是 `BoardFlowPage`。摘要、排序（轮到你 → 有在做的 → 别的，同组更新晚的在前）、折叠（做完的、不是“在用”的）、前后张在 `LifeOSCore/BoardFlowOverview.swift`，测试 `BoardFlowOverviewTests.swift`；读不了的图不折。
+    电脑：`AppModel.boardFlowFocus` 是唯一的“正在看哪张”（nil = 总览），宽的时候左边常驻名单；这一页名单和图各滚各的，外面不套 ScrollView（`boardShowsFlow`）。快捷键：总览里方向键 + 回车，图里 ⌥⌘↑ / ⌥⌘↓ 换图、Esc 返回。手机：推进导航栈，右上角上下箭头换图（不压新的一层）。
+    进度条两端、三处（总览、名单、图头）共用 `FlowSegmentBar`，颜色和图里圆点一致：绿 = 做完，橙 = 你，蓝 = 后台，斜纹 = 在做，空心 = 在等。上次看的那张记在本机 `boardFlowName`，总览里标出来。
   - 图形颜色用 `BoardColor`（橙 = 你、蓝 = 后台、绿 = 做完 / 去过），改色先跑 dataviz 的 `validate_palette.js`；文字用 `Theme` 里深一档的，次要小字用 `Theme.quiet`（≥ 4.5:1），不用系统 `.secondary`。状态都另有图标或文字，不靠颜色单独表意。
-  - 调试：`-debugBoardTab 首页|推进图|阅读|数据`、`-boardFlowMode time`、`-debugBoardExpand 1`（展开“其余”），手机 `-debugBoardScroll <点数>`，电脑 `-debugBoardSnapshot <目录>`（加 `-debugBoardDark 1`、`-debugBoardWidth`），`-debugBoardOpen` 的写法见 `BoardDestination.init(debugArgument:)`。
+  - 调试：`-debugBoardTab 首页|推进图|阅读|数据`、`-boardFlowMode time`、`-debugBoardExpand 1`（展开“其余”），手机 `-debugBoardScroll <点数>`，电脑 `-debugBoardSnapshot <目录>`（加 `-debugBoardDark 1`、`-debugBoardWidth`；单张推进图按 `-debugBoardHeight` 那么高画，默认 900），`-debugBoardOpen` 的写法见 `BoardDestination.init(debugArgument:)`。
 - **看板**（2026-12-17，替代执行 Tab 的“派活”段；`ExecuteSegment.board`，分段 专注 / 看板）：界面 `LifeOSPhone/PhoneBoardView.swift`，
   上面“要你决定”（`state: 等你` 的决策卡，按 effort ⚡ → ✍️ → 🧠、再按 created 排，标题旁数量）、下面“项目”（按 等你 / 卡住 / 进行中 / 暂停 / 完成，
   同状态按 `order` 再按标题；完成折叠成“已完成 N 个”）、“草案”、“版本”（见下）、底部小链接“旧派活与报告”推进原来的 `PhoneDispatchView(embedded: true)`。下拉刷新和每次出现都重读。

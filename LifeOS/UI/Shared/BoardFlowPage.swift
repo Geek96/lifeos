@@ -3,78 +3,155 @@ import LifeOSCore
 
 // 看板“推进图”：同一份 `派活/推进/<名>.json`，先后关系图和时间图两种看法。能不能开工、关键路径都是 FlowAnalysis 算的。
 
+/// 一张图。手机推进来看；电脑宽窗口左边一直是名单，窄的只有图。
+/// 电脑上自己管滚动（名单和图各滚各的），外面不要再套 ScrollView
 struct BoardFlowPage: View {
     let data: BoardData
-    var focus: (name: String, step: String?)? = nil
-    @AppStorage("boardFlowName") private var chosen = ""
+    let name: String
+    var step: String? = nil
+    @AppStorage(FlowLastSeen.key) private var lastSeen = ""
     @AppStorage("boardFlowMode") private var mode = "order"
     @State private var selected: String?
-    @State private var applied = false
     @State private var width: CGFloat = 0
+    @Environment(\.openBoard) private var open
+    #if os(iOS)
+    /// 在图里换到了别的一张（不往导航栈里再压一层，返回还是回总览）
+    @State private var switched: String?
+    /// 带来的那一步弹过了：从文档返回时别再弹一次
+    @State private var arrived = false
+    #endif
 
-    private var current: BoardFlow? {
-        data.flows.first { $0.name == chosen } ?? data.flows.first
+    private var shown: String {
+        #if os(iOS)
+        switched ?? name
+        #else
+        name
+        #endif
     }
 
+    private func go(_ to: String) {
+        selected = nil
+        #if os(iOS)
+        switched = to
+        #else
+        open(.flow(to, step: nil))
+        #endif
+    }
+
+    private struct Target: Equatable { var name: String; var step: String? }
+
     var body: some View {
+        let overview = data.flowOverview
+        layout(overview)
+            .onChange(of: Target(name: name, step: step), initial: true) { _, t in arrive(t) }
+            .onChange(of: shown, initial: true) { lastSeen = shown }
+    }
+
+    private func arrive(_ t: Target) {
+        #if os(iOS)
+        guard !arrived, let step = t.step else { return }
+        arrived = true
+        // 等推进来的动画走完再弹详情，不然弹层会被吞掉
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            if switched == nil { selected = step }
+        }
+        #else
+        selected = t.step
+        #endif
+    }
+
+    #if os(macOS)
+    private func layout(_ overview: FlowOverview) -> some View {
+        GeometryReader { g in
+            let wide = g.size.width >= 860
+            HStack(alignment: .top, spacing: Theme.Space.l) {
+                if wide {
+                    VStack(alignment: .leading, spacing: Theme.Space.m) {
+                        steering(overview)
+                        ScrollView { FlowSideList(overview: overview, current: shown, select: go).padding(.bottom, Theme.Space.xl) }
+                            .scrollIndicators(.never)
+                    }
+                    .frame(width: 224)
+                }
+                VStack(alignment: .leading, spacing: Theme.Space.m) {
+                    if !wide { steering(overview) }
+                    ScrollView { content.padding(.bottom, Theme.Space.xl) }.id(shown)      // 换图回到顶上
+                }
+            }
+        }
+        .background {
+            // Esc：先收起点开的那步，再回总览
+            Button("") { if selected != nil { selected = nil } else { open(.tab(.flow)) } }
+                .keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
+        }
+    }
+
+    private func steering(_ overview: FlowOverview) -> some View {
+        HStack(spacing: Theme.Space.xs) {
+            Button { open(.tab(.flow)) } label: { Label("所有推进图", systemImage: "chevron.left") }.help("回到总览（Esc）")
+            Spacer(minLength: 0)
+            // 换图后重建按钮：快捷键登记的动作不会跟着更新，不重建会按上一张图算前后，跳过一张
+            Group {
+                hop(overview, forward: false).keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                hop(overview, forward: true).keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            }
+            .id(shown)
+        }
+        .buttonStyle(.borderless)
+        .font(.boardMid)
+        .frame(height: 22)
+    }
+    #else
+    private func layout(_ overview: FlowOverview) -> some View {
+        content
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    hop(overview, forward: false)
+                    hop(overview, forward: true)
+                }
+            }
+            .sheet(item: Binding(get: { selected.map(StepID.init) }, set: { selected = $0?.id })) { s in
+                if let f = data.flows.first(where: { $0.name == shown }) {
+                    let a = FlowAnalysis(f)
+                    if let i = a.step(s.id) {
+                        ScrollView { StepDetail(analysis: a, index: i, data: data, select: { selected = $0 }).padding(Theme.Space.xl) }
+                            .background(BoardColor.page)
+                            .presentationDetents([.medium, .large])
+                            .presentationDragIndicator(.visible)
+                            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                    }
+                }
+            }
+    }
+
+    private struct StepID: Identifiable { let id: String }
+    #endif
+
+    /// 上一张 / 下一张：按总览里的顺序。用上下箭头，免得和“返回”的左箭头混
+    private func hop(_ overview: FlowOverview, forward: Bool) -> some View {
+        let n = overview.neighbors(of: shown), to = forward ? n.next : n.previous
+        let label = (forward ? "下一张" : "上一张") + (to.map { "：\($0.title)" } ?? "，没有了")
+        return Button { if let to { go(to.name) } } label: { Image(systemName: forward ? "chevron.down" : "chevron.up") }
+            .disabled(to == nil)
+            .accessibilityLabel(label)
+            .help(label + (forward ? "（⌥⌘↓）" : "（⌥⌘↑）"))
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
-            if data.flows.count > 1 { picker }
-            if let f = current {
+            if let f = data.flows.first(where: { $0.name == shown }) {
                 if let why = f.problem {
                     BoardNotice(text: "“\(f.name)”这张图画不出来：\(why)", icon: "exclamationmark.triangle.fill", tint: Theme.red)
                 } else {
                     page(FlowAnalysis(f))
                 }
             } else {
-                ContentUnavailableView("还没有推进图", systemImage: BoardTab.flow.icon, description: Text("总管把一个项目拆成步骤以后，这里能看到先做什么、卡在哪。"))
+                BoardNotice(text: "没有叫“\(shown)”的推进图，可能改名或拿走了。", icon: "questionmark.folder")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onAppear(perform: applyFocus)
-        .onChange(of: focus?.name) { applied = false; applyFocus() }
-        .onChange(of: focus?.step) { applied = false; applyFocus() }
-        #if os(iOS)
-        .sheet(item: Binding(get: { selected.map(StepID.init) }, set: { selected = $0?.id })) { s in
-            if let f = current {
-                let a = FlowAnalysis(f)
-                if let i = a.step(s.id) {
-                    ScrollView { StepDetail(analysis: a, index: i, data: data, select: { selected = $0 }).padding(Theme.Space.xl) }
-                        .background(BoardColor.page)
-                        .presentationDetents([.medium, .large])
-                        .presentationDragIndicator(.visible)
-                        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                }
-            }
-        }
-        #endif
-    }
-
-    private struct StepID: Identifiable { let id: String }
-
-    private func applyFocus() {
-        guard !applied, let focus else { return }
-        applied = true
-        chosen = focus.name
-        #if os(iOS)
-        // 等推进来的动画走完再弹详情，不然弹层会被吞掉
-        Task {
-            try? await Task.sleep(for: .milliseconds(600))
-            selected = focus.step
-        }
-        #else
-        selected = focus.step
-        #endif
-    }
-
-    private var picker: some View {
-        Menu {
-            Picker("推进图", selection: Binding(get: { current?.name ?? "" }, set: { chosen = $0; selected = nil })) {
-                ForEach(data.flows) { f in Text(f.title + (f.isActive ? "" : "（\(f.status)）")).tag(f.name) }
-            }
-        } label: { Label("换一张图（共 \(data.flows.count) 张）", systemImage: "rectangle.stack") }
-            .font(.boardMid)
-            .fixedSize()
     }
 
     @ViewBuilder private func page(_ a: FlowAnalysis) -> some View {
@@ -89,10 +166,10 @@ struct BoardFlowPage: View {
             }
             .pickerStyle(.segmented).labelsHidden()
             .frame(maxWidth: 320, alignment: .leading)
-            if width > 860 {
+            if width > 740 {
                 HStack(alignment: .top, spacing: Theme.Space.xl) {
                     chart(a).frame(maxWidth: .infinity)
-                    VStack(alignment: .leading, spacing: Theme.Space.l) { side(a) }.frame(width: 340)
+                    VStack(alignment: .leading, spacing: Theme.Space.l) { side(a) }.frame(width: width > 900 ? 340 : 300)
                 }
             } else {
                 chart(a)
@@ -174,7 +251,7 @@ extension FlowPhase {
     }
 }
 
-/// 图和清单里的圆点：实心 = 现在能做，空心 = 在等，灰底打勾 = 做完，虚线圈 = 可选
+/// 图和清单里的圆点：实心 = 现在能做，空心 = 在等，淡绿底打勾 = 做完，虚线圈 = 可选
 struct FlowDot: View {
     let phase: FlowPhase
     let owner: FlowOwner
@@ -190,8 +267,9 @@ struct FlowDot: View {
         ZStack {
             Circle().fill(BoardColor.card)
             if finished {
-                Circle().fill(BoardColor.muted.opacity(0.45))
-                Image(systemName: phase.icon).font(.system(size: size * 0.4, weight: .bold)).foregroundStyle(Theme.quiet)
+                // 做完 = 淡绿底加勾，和进度条的绿是一回事；不做了 = 灰
+                Circle().fill(phase == .done ? BoardColor.third.opacity(0.2) : BoardColor.muted.opacity(0.45))
+                Image(systemName: phase.icon).font(.system(size: size * 0.4, weight: .bold)).foregroundStyle(phase == .done ? BoardColor.third : Theme.quiet)
             } else {
                 if filled { Circle().fill(tint).padding(optional ? size * 0.11 : 0) }
                 if !filled || optional { Circle().strokeBorder(tint, style: StrokeStyle(lineWidth: size > 20 ? 2 : 1.5, dash: optional ? [size * 0.1, size * 0.08] : [])) }
@@ -214,42 +292,18 @@ struct FlowDot: View {
     }
 }
 
-/// 整张图走到哪：做完 / 轮到你 / 后台能做 / 在做 / 在等 的一条
+/// 整张图走到哪：一条分段的进度条，下面写每段几步
 struct FlowProgressBar: View {
     let analysis: FlowAnalysis
 
     var body: some View {
-        let parts: [(FlowPhase, String, Int, AnyShapeStyle)] = [
-            (.done, "做完", analysis.doneCount, AnyShapeStyle(BoardColor.third)),
-            (.doing, "在做", analysis.indices(.doing).count, AnyShapeStyle(BoardColor.agent.opacity(0.55))),
-            (.yours, "轮到你", analysis.indices(.yours).count, AnyShapeStyle(BoardColor.you)),
-            (.agentReady, "后台能做", analysis.indices(.agentReady).count, AnyShapeStyle(BoardColor.agent)),
-            (.broken, "有问题", analysis.indices(.broken).count, AnyShapeStyle(Theme.red)),
-            (.waiting, "在等前面", analysis.indices(.waiting).count, AnyShapeStyle(BoardColor.muted.opacity(0.5))),
-        ].filter { $0.2 > 0 }
-        let n = CGFloat(max(analysis.steps.count, 1))
+        let parts = analysis.segments
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            GeometryReader { g in
-                let room = g.size.width - CGFloat(parts.count - 1) * 2
-                HStack(spacing: 2) {
-                    ForEach(parts, id: \.1) { p in
-                        RoundedRectangle(cornerRadius: 3).fill(p.3).frame(width: max(3, room * CGFloat(p.2) / n))
-                    }
-                }
-            }
-            .frame(height: 10)
-            .clipShape(Capsule())
-            FlowWrap(spacing: 12, lineSpacing: 4) {
-                ForEach(parts, id: \.1) { p in
-                    HStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 2).fill(p.3).frame(width: 9, height: 9)
-                        Text("\(p.1) \(p.2)").font(.boardSmall.monospacedDigit()).foregroundStyle(Theme.quiet)
-                    }
-                }
-            }
+            FlowSegmentBar(segments: parts)
+            FlowSegmentKey(kinds: parts.map(\.kind), counts: Dictionary(uniqueKeysWithValues: parts.map { ($0.kind, $0.count) }))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("一共 \(analysis.steps.count) 步：" + parts.map { "\($0.1) \($0.2) 步" }.joined(separator: "，"))
+        .accessibilityLabel("一共 \(analysis.steps.count) 步：" + parts.map { "\($0.kind.rawValue) \($0.count) 步" }.joined(separator: "，"))
     }
 }
 
@@ -281,6 +335,7 @@ private struct FlowLegend: View {
         FlowWrap(spacing: 14, lineSpacing: 8) {
             item(.yours, .you, "轮到你")
             item(.agentReady, .agent, "后台能做")
+            item(.doing, .agent, "在做")
             item(.waiting, .agent, "空心：在等前面")
             item(.done, .agent, "做完")
             item(.waiting, .agent, "虚线：没有也行", optional: true)

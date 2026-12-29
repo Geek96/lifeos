@@ -18,10 +18,11 @@ extension AppModel {
         switch target {
         case .tab(let t):
             boardTab = t
+            boardFlowFocus = nil
             boardHistory = []
             boardOpen = nil
         case .flow(let name, let step):
-            // 推进图是四页里的一页：切过去，点亮那一步
+            // 推进图是四页里的一页：切过去看那一张，点亮那一步
             boardFlowFocus = (name, step)
             boardTab = .flow
             boardHistory = []
@@ -32,6 +33,9 @@ extension AppModel {
         }
     }
 
+    /// 正在看某一张推进图：这页自己管滚动
+    var boardShowsFlow: Bool { boardOpen == nil && boardTab == .flow && boardFlowFocus != nil }
+
     func boardBack() {
         boardOpen = boardHistory.popLast()
     }
@@ -41,10 +45,19 @@ struct BoardView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ScrollView {
-            BoardPageContent(open: model.boardOpen)
+        Group {
+            if model.boardShowsFlow {
+                BoardPageContent(open: nil)       // 名单和图各滚各的
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        BoardPageContent(open: model.boardOpen)
+                    }
+                    .environment(\.boardScrollTo, BoardScrollAction { id in withAnimation(.snappy) { proxy.scrollTo(id) } })
+                }
+                .id(model.boardOpen.map { "\($0)" } ?? model.boardTab.rawValue)     // 换页回到顶上
+            }
         }
-        .id(model.boardOpen.map { "\($0)" } ?? model.boardTab.rawValue)     // 换页回到顶上
         .background(BoardColor.page)
         .environment(\.openBoard, OpenBoardAction { model.openBoard($0) })
         // 正文里的草案、长文、资料链接（MarkdownBlocks 换成了 `lifeos-draft://`）在看板里打开，其他链接交给系统
@@ -90,8 +103,9 @@ struct BoardPageContent: View {
                 BoardTabContent(tab: model.boardTab, data: data, flowFocus: model.boardFlowFocus)
             }
         }
-        .padding(Theme.Space.xl)
-        .frame(maxWidth: open == nil ? 1180 : 800, alignment: .leading)
+        .padding([.horizontal, .top], Theme.Space.xl)
+        .padding(.bottom, model.boardShowsFlow ? 0 : Theme.Space.xl)
+        .frame(maxWidth: open != nil ? 800 : model.boardShowsFlow ? 1440 : 1180, alignment: .leading)
         .frame(maxWidth: .infinity)
     }
 }
@@ -130,7 +144,7 @@ struct MacProjectMeta: View {
 }
 
 #if DEBUG
-/// 调试：`-debugBoardSnapshot 目录`（可加 `-debugBoardDark 1`、`-debugBoardWidth 1180`）启动后把四页、一个项目、每篇草案和长文画成 PNG，然后退出。
+/// 调试：`-debugBoardSnapshot 目录`（可加 `-debugBoardDark 1`、`-debugBoardWidth 1180`；单张推进图自己滚动，按 `-debugBoardHeight 900` 那么高画）启动后把四页、一个项目、每篇草案和长文画成 PNG，然后退出。
 /// 用一个不显示的窗口画（没有截屏权限、屏幕锁着也行），图片、宽度这些异步的东西都会等到
 enum BoardSnapshot {
     @MainActor
@@ -149,7 +163,10 @@ enum BoardSnapshot {
         }
         let width = ud.double(forKey: "debugBoardWidth") > 0 ? ud.double(forKey: "debugBoardWidth") : 1180
         var pages: [(String, BoardTab, BoardDestination?)] = [("1-首页", .home, nil), ("2-推进图", .flow, nil), ("3-阅读", .reading, nil), ("4-数据", .data, nil)]
-        if let f = model.boardFlows.first, let s = f.steps.first(where: { !$0.isFinished }) { pages.append(("2-推进图-点开一步", .flow, .flow(f.name, step: s.id))) }
+        if let f = model.boardData.flowOverview.all.first {
+            pages.append(("2-推进图-一张", .flow, .flow(f.name, step: nil)))
+            if let s = model.boardFlows.first(where: { $0.name == f.name })?.steps.first(where: { !$0.isFinished }) { pages.append(("2-推进图-点开一步", .flow, .flow(f.name, step: s.id))) }
+        }
         if let p = model.boardProjects.first(where: { p in model.boardFlows.contains { $0.project == p.title } }) ?? model.boardProjects.first { pages.append(("5-项目", .home, .project(p.id))) }
         for (i, a) in model.boardArticles.enumerated() { pages.append(("6-读\(i + 1)", .reading, a.destination)) }
         if let c = model.boardVersions.first { pages.append(("7-版本", .home, .version(c.id))) }
@@ -158,7 +175,8 @@ enum BoardSnapshot {
             model.boardFlowFocus = nil
             model.boardOpen = nil
             if let open { model.openBoard(open) }
-            let host = NSHostingView(rootView: BoardPageContent(open: model.boardOpen).environment(model).frame(width: width).background(BoardColor.page))
+            let fixed: CGFloat? = model.boardShowsFlow ? (ud.double(forKey: "debugBoardHeight") > 0 ? ud.double(forKey: "debugBoardHeight") : 900) : nil
+            let host = NSHostingView(rootView: BoardPageContent(open: model.boardOpen).environment(model).frame(width: width, height: fixed).background(BoardColor.page))
             let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: ud.bool(forKey: "debugBoardDark") ? .darkAqua : .aqua)
@@ -166,7 +184,7 @@ enum BoardSnapshot {
             window.orderBack(nil)
             for _ in 0..<4 {
                 try? await Task.sleep(for: .milliseconds(350))
-                window.setContentSize(NSSize(width: width, height: min(12000, max(400, host.fittingSize.height))))
+                window.setContentSize(NSSize(width: width, height: fixed ?? min(12000, max(400, host.fittingSize.height))))
                 host.layoutSubtreeIfNeeded()
             }
             if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
