@@ -78,6 +78,7 @@ struct MainView: View {
             OccurrenceEditorSheet(occurrence: o)
                 .environment(model)
         }
+        .modifier(RepeatScopeDialog())
         .frame(minWidth: Self.windowMinWidth, minHeight: 760)
     }
 }

@@ -169,7 +169,7 @@ struct WeekView: View {
         .opacity(o.isPast(now: model.clock) && dragOffsets[o.id] == nil ? 0.45 : 1)
         .offset(x: x + 2 + CGFloat(slot.column) * w + offset.width, y: top + offset.height)
         .zIndex(dragOffsets[o.id] != nil ? 10 : 1)
-        .onTapGesture(count: 2) { if let item = model.item(for: o) { model.edit(item) } }
+        .onTapGesture(count: 2) { model.requestEdit(o) }
         .onTapGesture { model.selected = o; model.showInspector = true }
         .gesture(DragGesture(minimumDistance: 4)
             .onChanged { v in dragOffsets[o.id] = snapped(v.translation, colWidth: colWidth) }
@@ -311,7 +311,7 @@ struct Chip: View {
         .strikethrough(o.done)
         .contentShape(Rectangle())
         .onTapGesture { model.selected = o; model.showInspector = true }
-        .onTapGesture(count: 2) { if let item = model.item(for: o) { model.edit(item) } }
+        .onTapGesture(count: 2) { model.requestEdit(o) }
         .help("\(o.style.label)：\(o.title)" + (o.adjusted ? "，" + o.adjustedSummary(calendar: model.calendar) : ""))
         .accessibilityLabel("\(o.style.label)：\(o.title)" + (o.adjusted ? "，" + o.adjustedSummary(calendar: model.calendar) : ""))
     }

@@ -120,27 +120,17 @@ struct LifeDetail: View {
             }
         }
 
-        if item.repeatRule != nil, occurrence.seriesStart != nil {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("这一次").font(.headline)
-                HStack {
-                    Button("只改这一次…") { model.editOnce(occurrence) }
-                        .help("改这一次的时间、标题、地点或备注，其余照常")
-                    Button("取消这一次") { model.skipOnce(occurrence) }
-                        .help("这天不显示，其余照常")
-                }
-                if occurrence.adjusted {
-                    Button("恢复成原样") { model.restoreOnce(occurrence) }
-                        .buttonStyle(.link)
-                }
-            }
-            .font(.callout)
+        if occurrence.adjusted, let series = occurrence.seriesStart {
+            Button("这一次恢复原样") { model.restoreOnce(item, date: series) }
+                .font(.callout)
+                .help("去掉这一次的单独改动，和系列一样")
         }
+        SeriesAdjustmentList(item: item)
 
         Divider()
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Button(item.repeatRule == nil ? "编辑…" : "编辑整个系列…") { model.edit(item) }
+                Button("编辑…") { model.requestEdit(occurrence) }
                 if item.kind != .event && item.repeatRule == nil {
                     Button(item.done ? "恢复" : "办好了") { model.toggleDone(item) }
                         .help(item.done ? "恢复成未办" : "收起来；不点也只会自然淡出")
@@ -148,7 +138,7 @@ struct LifeDetail: View {
             }
             Button("在访达中显示") { model.reveal(item.fileURL) }
                 .buttonStyle(.link)
-            Button("移到废纸篓", role: .destructive) { model.trash(item) }
+            Button(item.repeatRule == nil ? "移到废纸篓" : "删除…", role: .destructive) { model.requestDelete(occurrence) }
                 .buttonStyle(.link)
                 .foregroundStyle(Theme.red)
         }

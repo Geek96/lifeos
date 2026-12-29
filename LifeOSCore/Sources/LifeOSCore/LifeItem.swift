@@ -168,6 +168,28 @@ public struct RecurrenceException: Hashable, Sendable {
                                    title: text("title"), location: text("location"), note: text("note"))
     }
 
+    /// 把“这一次改成什么样”变成要写的例外：只留和系列不一样的，全一样时是空的（= 恢复原样）。
+    /// `seriesStart` 是原本那一次的开始；`end` 传 nil = 这类事项没有结束可改。
+    public static func changes(of item: LifeItem, seriesStart: Date, start: Date, end: Date?, title: String,
+                               location: String, note: String, calendar: Calendar = .current) -> RecurrenceException {
+        func clean(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let timed = item.startHasTime && item.kind != .window
+        var x = RecurrenceException(date: calendar.startOfDay(for: seriesStart))
+        let s = timed ? start : calendar.startOfDay(for: start)
+        if s != seriesStart { x.start = s }
+        if let end {
+            // 只挪开始时结束会自己跟着走，走完还不一样才写
+            let auto = Recurrence.occurrence(of: item, at: seriesStart, applying: x, calendar: calendar).end
+            let same = timed ? auto == end : auto.map { calendar.isDate($0, inSameDayAs: end) } ?? false
+            if !same { x.end = timed ? end : calendar.startOfDay(for: end) }
+        }
+        let t = clean(title), l = clean(location), n = clean(note)
+        if !t.isEmpty, t != item.title { x.title = t }
+        if !l.isEmpty, l != item.location { x.location = l }
+        if !n.isEmpty { x.note = n }
+        return x
+    }
+
     /// 写回 frontmatter 的字段（按固定顺序）
     public func fields(withTime: Bool, calendar: Calendar = .current) -> [(String, String)] {
         var r: [(String, String)] = [("date", DateText.format(date, withTime: false, calendar: calendar))]
@@ -243,6 +265,15 @@ public enum DateText {
             df.timeZone = calendar.timeZone
             df.locale = Locale(identifier: "en_US_POSIX")
             if let d = df.date(from: t) { return d }
+            // 夏令时开始那天被跳过的钟点（如 02:30）DateFormatter 读不了：按日历顺延（02:30 → 03:30），不当成没写
+            df.timeZone = TimeZone(identifier: "UTC")
+            if let wall = df.date(from: t), let utc = df.timeZone {
+                var g = Calendar(identifier: .gregorian)
+                g.timeZone = utc
+                let c = g.dateComponents([.year, .month, .day, .hour, .minute, .second], from: wall)
+                g.timeZone = calendar.timeZone
+                return g.date(from: c)
+            }
         }
         return nil
     }

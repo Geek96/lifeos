@@ -76,7 +76,7 @@ struct TodayView: View {
             .background(model.selected?.id == o.id ? Color.accentColor.opacity(0.15) : .clear,
                         in: RoundedRectangle(cornerRadius: Theme.Radius.small))
             .onTapGesture { model.selected = o; model.showInspector = true }
-            .onTapGesture(count: 2) { if let item = model.item(for: o) { model.edit(item) } }
+            .onTapGesture(count: 2) { model.requestEdit(o) }
     }
 }
 

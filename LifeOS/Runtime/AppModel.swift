@@ -25,6 +25,14 @@ final class AppModel {
         var title: String = ""
     }
 
+    /// 对重复事项里的某一次做什么，等用户选范围
+    struct ScopeRequest: Identifiable {
+        enum Action: Equatable { case edit, delete, move(Date) }
+        let id = UUID()
+        var occurrence: Occurrence
+        var action: Action
+    }
+
     static let vaultKey = "vaultPath"
     static let defaultVault = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Documents/LifeOS")
@@ -116,6 +124,8 @@ final class AppModel {
     var editor: EditorRequest?
     /// “只改这一次”表单正在编辑的那一次（重复事项）
     var onceEditor: Occurrence?
+    /// 要改 / 删的是重复事项：先问“只这一次 / 整个系列”
+    var scopeRequest: ScopeRequest?
     var captureFocusRequest = 0
     /// 每分钟走一次，让“现在”线和淡出跟上
     var clock = Date()
@@ -397,39 +407,125 @@ final class AppModel {
         guard let store else { return }
         let before = try? String(contentsOf: item.fileURL, encoding: .utf8)
         do {
-            try store.updateItem(at: item.fileURL, set: changes)
-            reload()
-            feedback.show(message, undo: restorer(item.fileURL, before))
+            guard item.repeatRule != nil else {
+                try store.updateItem(at: item.fileURL, set: changes)
+                reload()
+                feedback.show(message, undo: restorer(item.fileURL, before))
+                return
+            }
+            finish(try store.updateSeries(item, set: changes, calendar: calendar), item, before: before, message: message)
         } catch {
             feedback.show("没能保存：\(error.localizedDescription)")
         }
     }
 
-    /// 拖动改时间（重复事项拖动的是整个系列；已经单独调整过的那一次只挪它自己）
+    /// 双击 / “编辑…”：重复事项先问改哪个范围
+    func requestEdit(_ occurrence: Occurrence) {
+        guard let item = item(for: occurrence) else { return }
+        if item.repeatRule != nil, occurrence.seriesStart != nil {
+            scopeRequest = ScopeRequest(occurrence: occurrence, action: .edit)
+        } else {
+            edit(item)
+        }
+    }
+
+    /// “删除…”：重复事项先问删哪个范围
+    func requestDelete(_ occurrence: Occurrence) {
+        guard let item = item(for: occurrence) else { return }
+        if item.repeatRule != nil, occurrence.seriesStart != nil {
+            scopeRequest = ScopeRequest(occurrence: occurrence, action: .delete)
+        } else {
+            trash(item)
+        }
+    }
+
+    /// 选好范围以后真正去做
+    func perform(_ request: ScopeRequest, wholeSeries: Bool) {
+        let o = request.occurrence
+        guard let item = item(for: o) else { return }
+        switch (request.action, wholeSeries) {
+        case (.edit, true): edit(item)
+        case (.edit, false): editOnce(o)
+        case (.delete, true): trash(item)
+        case (.delete, false): skipOnce(o)
+        case (.move(let to), true): moveSeries(o, item, to: to)
+        case (.move(let to), false): moveOnce(o, item, to: to)
+        }
+    }
+
+    /// 拖动改时间。重复事项先问范围；已经单独调整过的那一次只挪它自己，不再问
     func move(_ occurrence: Occurrence, to newStart: Date) {
         guard let item = item(for: occurrence), let store else { return }
-        let shift = newStart.timeIntervalSince(occurrence.start)
-        guard abs(shift) >= 60 else { return }
-        if occurrence.adjusted, item.repeatRule != nil, let series = occurrence.seriesStart {
-            var e = exception(for: occurrence, of: item) ?? RecurrenceException(date: series)
-            e.start = newStart
-            e.end = occurrence.end.map { $0.addingTimeInterval(shift) }
-            let f = DateFormatter()
-            f.dateFormat = "M月d日 HH:mm"
-            setException(e, for: occurrence, of: item, message: "已移到 \(f.string(from: newStart))（只改这一次）")
+        guard abs(newStart.timeIntervalSince(occurrence.start)) >= 60 else { return }
+        if item.repeatRule != nil, occurrence.seriesStart != nil {
+            if occurrence.adjusted {
+                moveOnce(occurrence, item, to: newStart)
+            } else {
+                scopeRequest = ScopeRequest(occurrence: occurrence, action: .move(newStart))
+            }
             return
         }
         let before = try? String(contentsOf: item.fileURL, encoding: .utf8)
         do {
-            try store.move(item, to: item.start.addingTimeInterval(shift), calendar: calendar)
+            try store.move(item, to: newStart, calendar: calendar)
             reload()
-            let f = DateFormatter()
-            f.dateFormat = "M月d日 HH:mm"
-            let note = item.repeatRule == nil ? "" : "（整个重复系列）"
-            feedback.show("已移到 \(f.string(from: newStart))\(note)", undo: restorer(item.fileURL, before))
+            feedback.show("已移到 \(Self.moveText(newStart))", undo: restorer(item.fileURL, before))
         } catch {
             feedback.show("没能移动：\(error.localizedDescription)")
         }
+    }
+
+    private static func moveText(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "M月d日 HH:mm"
+        return f.string(from: d)
+    }
+
+    private func moveOnce(_ o: Occurrence, _ item: LifeItem, to newStart: Date) {
+        guard let series = o.seriesStart else { return }
+        var e = exception(for: o, of: item) ?? RecurrenceException(date: series)
+        // 拖回原来的时刻 = 不算改过；结束没单独写时按时长自己跟着走
+        e.end = e.end.map { $0.addingTimeInterval(newStart.timeIntervalSince(o.start)) }
+        e.start = newStart == series ? nil : newStart
+        setException(e, date: series, of: item, message: "已移到 \(Self.moveText(newStart))（只这一次）")
+    }
+
+    private func moveSeries(_ o: Occurrence, _ item: LifeItem, to newStart: Date) {
+        guard let store, let series = o.seriesStart else { return }
+        let before = try? String(contentsOf: item.fileURL, encoding: .utf8)
+        do {
+            let w = try store.moveSeries(item, from: series, to: newStart, calendar: calendar)
+            let time = Fmt.time(newStart)
+            finish(w, item, before: before, message: item.repeatRule == .daily ? "整个系列已改到 \(time)" : "整个系列已移动")
+        } catch {
+            feedback.show("没能移动：\(error.localizedDescription)")
+        }
+    }
+
+    /// 重复事项写完后：收走已并进正本的冲突副本、重新读、提示（可撤销）
+    private func finish(_ w: SeriesWrite, _ item: LifeItem, before: String?, message: String) {
+        let putBack = trashCopies(w.absorbed)
+        reload()
+        let restore = restorer(item.fileURL, before)
+        var undo: (@MainActor () -> Void)?
+        if let restore {
+            undo = {
+                putBack()
+                restore()
+            }
+        }
+        let tail = w.orphaned > 0 ? "；有 \(w.orphaned) 次单独改动对不上了" : ""
+        feedback.show(message + tail, undo: undo)
+    }
+
+    /// 把冲突副本移到废纸篓；返回“放回去”
+    private func trashCopies(_ urls: [URL]) -> @MainActor () -> Void {
+        var moved: [(URL, URL)] = []
+        for url in urls {
+            var result: NSURL?
+            if (try? FileManager.default.trashItem(at: url, resultingItemURL: &result)) != nil, let t = result as URL? { moved.append((t, url)) }
+        }
+        return { for (t, url) in moved { try? FileManager.default.moveItem(at: t, to: url) } }
     }
 
     // MARK: 重复事项里的单独一次（写 frontmatter 的 exceptions）
@@ -448,30 +544,26 @@ final class AppModel {
     func skipOnce(_ occurrence: Occurrence) {
         guard let item = item(for: occurrence), let series = occurrence.seriesStart else { return }
         selected = nil
-        setException(RecurrenceException(date: series, skip: true), for: occurrence, of: item,
+        setException(RecurrenceException(date: series, skip: true), date: series, of: item,
                      message: "已取消 \(Fmt.shortDay(series)) 这一次")
     }
 
-    /// 这一次恢复成和系列一样
-    func restoreOnce(_ occurrence: Occurrence) {
-        guard let item = item(for: occurrence) else { return }
-        setException(nil, for: occurrence, of: item, message: "这一次已恢复原样")
+    /// 原本在 `date` 的那一次恢复成和系列一样（取消了的也能恢复）
+    func restoreOnce(_ item: LifeItem, date: Date) {
+        setException(nil, date: date, of: item, message: "\(Fmt.shortDay(date)) 这一次已恢复原样")
     }
 
-    /// 写入这一次的例外（nil = 删除）；可撤销
-    func setException(_ e: RecurrenceException?, for occurrence: Occurrence, of item: LifeItem, message: String) {
-        guard let store, let series = occurrence.seriesStart else { return }
+    /// 写入原本在 `date` 的那一次的例外（nil = 删除）；可撤销
+    func setException(_ e: RecurrenceException?, date: Date, of item: LifeItem, message: String) {
+        guard let store else { return }
         let before = try? String(contentsOf: item.fileURL, encoding: .utf8)
         do {
-            try store.setException(e, forSeriesDate: series, of: item, calendar: calendar)
-            reload()
+            let w = try store.setException(e, forSeriesDate: date, of: item, calendar: calendar)
+            finish(w, item, before: before, message: message)
             // id 按原本的日期，挪了时间也能继续选中
-            if let s = selected, s.id == occurrence.id {
-                let range = DateInterval(start: series.addingTimeInterval(-60 * 86400), duration: 120 * 86400)
-                selected = Recurrence.occurrences(of: self.item(for: occurrence) ?? item, in: range, calendar: calendar)
-                    .first { $0.id == occurrence.id }
+            if let s = selected, s.itemID == item.id, let series = s.seriesStart, let now = items.first(where: { $0.id == item.id }) {
+                selected = Recurrence.occurrence(of: now, onSeriesDay: series, calendar: calendar)
             }
-            feedback.show(message, undo: restorer(item.fileURL, before))
         } catch {
             feedback.show("没能保存：\(error.localizedDescription)")
         }
@@ -493,14 +585,17 @@ final class AppModel {
     /// 移到废纸篓（可在访达里找回），并支持撤销
     func trash(_ item: LifeItem) {
         var result: NSURL?
+        let copies = store?.absorbedCopies(of: item, calendar: calendar) ?? []
         do {
             try FileManager.default.trashItem(at: item.fileURL, resultingItemURL: &result)
+            let putBack = trashCopies(copies)
             selected = nil
             reload()
             var undo: (@MainActor () -> Void)?
             if let trashed = result as URL? {
                 undo = { [weak self] in
                     try? FileManager.default.moveItem(at: trashed, to: item.fileURL)
+                    putBack()
                     self?.reload()
                 }
             }

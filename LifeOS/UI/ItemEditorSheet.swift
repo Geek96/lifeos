@@ -41,16 +41,16 @@ struct ItemEditorSheet: View {
                 switch kind {
                 case .event:
                     Toggle("全天", isOn: Binding(get: { !hasTime }, set: { hasTime = !$0 }))
-                    DatePicker("开始", selection: $start, displayedComponents: hasTime ? [.date, .hourAndMinute] : [.date])
+                    DatePicker("开始", selection: startBinding, displayedComponents: hasTime ? [.date, .hourAndMinute] : [.date])
                     if hasTime {
                         DatePicker("结束", selection: $end, in: start..., displayedComponents: [.date, .hourAndMinute])
                     }
                 case .deadline:
                     Toggle("有具体时刻", isOn: $hasTime)
-                    DatePicker("截止", selection: $start, displayedComponents: hasTime ? [.date, .hourAndMinute] : [.date])
+                    DatePicker("截止", selection: startBinding, displayedComponents: hasTime ? [.date, .hourAndMinute] : [.date])
                     Stepper("提前 \(remindDays) 天提醒", value: $remindDays, in: 0...30)
                 case .window:
-                    DatePicker("从", selection: $start, displayedComponents: [.date])
+                    DatePicker("从", selection: startBinding, displayedComponents: [.date])
                     DatePicker("到", selection: $end, in: start..., displayedComponents: [.date])
                     Stepper("大概要 \(Fmt.hours(estimate))", value: $estimate, in: 0.5...12, step: 0.5)
                 }
@@ -93,11 +93,6 @@ struct ItemEditorSheet: View {
         }
         .frame(width: 460)
         .onAppear(perform: load)
-        .onChange(of: start) { old, new in
-            // 改开始时间时保持时长
-            if kind == .event { end = end.addingTimeInterval(new.timeIntervalSince(old)) }
-            if end < new { end = new }
-        }
     }
 
     private var kindHint: String {
@@ -106,6 +101,15 @@ struct ItemEditorSheet: View {
         case .deadline: return "期限：过了会出事的日子（续签、交税、退租）。"
         case .window: return "时间窗：这段时间内找空做就行，不催。"
         }
+    }
+
+    /// 用户改开始时保持时长。只在用户改的时候动：放在 onChange 里会把载入时的赋值也算进去，结束时间就乱了
+    private var startBinding: Binding<Date> {
+        Binding(get: { start }, set: { new in
+            if kind == .event { end = end.addingTimeInterval(new.timeIntervalSince(start)) }
+            if end < new { end = new }
+            start = new
+        })
     }
 
     private func load() {
