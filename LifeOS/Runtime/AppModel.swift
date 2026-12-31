@@ -110,7 +110,7 @@ final class AppModel {
     var boardClock = BoardClock(calendar: .current)
     /// 看板页正在看的卡片 / 草案（nil = 总览）。调试：`-debugBoardOpen draft:<文件名>|project:<标题>|decision:<标题>|version:<App 名>`
     var boardOpen: BoardDestination? = nil
-    /// 看板四页停在哪一页；从首页点到推进图的某一步时带上
+    /// 看板四页停在哪一页；推进图正在看哪张、点开哪一步（nil = 总览）
     var boardTab = BoardTab.home
     var boardFlowFocus: (name: String, step: String?)?
     /// 看板里点进点出的来路（从项目卡点草案，返回回到项目卡）

@@ -2,7 +2,7 @@ import SwiftUI
 import LifeOSCore
 
 // 看板 v2（0.5.0）两端共用的底子：数据包、去哪、颜色、卡片、几个小零件。
-// 四页在 BoardHomePage / BoardFlowPage / BoardReadingPage / BoardDataPage.swift。只读，不写 vault。
+// 四页在 BoardHomePage / BoardFlowOverview（单张图 BoardFlowPage）/ BoardReadingPage / BoardDataPage.swift。只读，不写 vault。
 
 /// 看板四页要的数据，两端的 Model 各自装好传进来
 struct BoardData {
@@ -113,10 +113,17 @@ struct OpenBoardAction: Sendable {
     @MainActor func callAsFunction(_ d: BoardDestination) { go(d) }
 }
 
+struct BoardScrollAction: Sendable {
+    var go: @MainActor @Sendable (String) -> Void = { _ in }
+    @MainActor func callAsFunction(_ id: String) { go(id) }
+}
+
 extension EnvironmentValues {
     @Entry var openBoard = OpenBoardAction()
     /// 看板的日历（时区按 看板.json），给拿不到 BoardData 的小视图用
     @Entry var boardCalendar = Calendar.current
+    /// 让外面的滚动区露出某个 id（电脑上方向键选卡片用；手机上什么都不做）
+    @Entry var boardScrollTo = BoardScrollAction()
 }
 
 // MARK: - 读过（只存本机）
@@ -348,14 +355,15 @@ struct BoardTabBar: View {
 struct BoardTabContent: View {
     let tab: BoardTab
     let data: BoardData
-    /// 推进图先看哪张、哪一步（从首页点过来）
+    /// 推进图正在看哪张、哪一步；nil = 总览（手机的单张图是推进去的，不走这里）
     var flowFocus: (name: String, step: String?)? = nil
 
     var body: some View {
         Group {
             switch tab {
             case .home: BoardHomePage(data: data)
-            case .flow: BoardFlowPage(data: data, focus: flowFocus)
+            case .flow:
+                if let f = flowFocus { BoardFlowPage(data: data, name: f.name, step: f.step) } else { BoardFlowOverview(data: data) }
             case .reading: BoardReadingPage(data: data)
             case .data: BoardDataPage(data: data)
             }

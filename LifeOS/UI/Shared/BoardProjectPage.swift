@@ -140,7 +140,7 @@ struct BoardDestinationPage: View {
             } else { gone("没读到报告") }
         case .version(let id):
             if let c = data.versions.first(where: { $0.id == id }) { VersionDetailContent(card: c) } else { gone("这张版本卡已经不在了") }
-        case .flow(let name, let step): BoardFlowPage(data: data, focus: (name, step))
+        case .flow(let name, let step): BoardFlowPage(data: data, name: name, step: step)
         case .allProjects: BoardAllProjects(data: data)
         case .allVersions: BoardAllVersions(data: data)
         case .decided: BoardDecidedList(data: data)
